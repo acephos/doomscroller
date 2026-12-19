@@ -1,0 +1,264 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-label="Doomscroller — Native Rust GPU vertical feed reader for X and Instagram with Android remote and T3 Social Finds">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#07080c"/>
+      <stop offset="55%" stop-color="#0a0c12"/>
+      <stop offset="100%" stop-color="#07090e"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0.18" cy="0.22" r="0.55">
+      <stop offset="0%" stop-color="#5eb0ff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#5eb0ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRose" cx="0.72" cy="0.18" r="0.48">
+      <stop offset="0%" stop-color="#ff3b5f" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#ff3b5f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowTeal" cx="0.86" cy="0.86" r="0.50">
+      <stop offset="0%" stop-color="#3dd6d0" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#3dd6d0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="72%" stop-color="#e9eef7"/>
+      <stop offset="100%" stop-color="#9cc9ff"/>
+    </linearGradient>
+    <linearGradient id="cardMedia1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4e7dff"/>
+      <stop offset="50%" stop-color="#38d2b2"/>
+      <stop offset="100%" stop-color="#7c5cff"/>
+    </linearGradient>
+    <linearGradient id="cardMedia2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff4b7d"/>
+      <stop offset="55%" stop-color="#ff8a4c"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+    <linearGradient id="phoneGlow" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#5eb0ff" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#14171f" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="borderShine" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#3dd6d0" stop-opacity="0.22"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#ffffff" fill-opacity="0.045"/>
+    </pattern>
+    <clipPath id="monitorClip">
+      <rect x="734" y="42" width="194" height="296" rx="14"/>
+    </clipPath>
+    <clipPath id="outerClip">
+      <rect x="1" y="1" width="1198" height="378" rx="22"/>
+    </clipPath>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+      @keyframes breathe {
+        0%, 100% { opacity: 0.78; }
+        50% { opacity: 1; }
+      }
+      @keyframes feedScroll {
+        0% { transform: translateY(0px); }
+        42% { transform: translateY(-136px); }
+        50% { transform: translateY(-136px); }
+        92% { transform: translateY(0px); }
+        100% { transform: translateY(0px); }
+      }
+      @keyframes beamFlow {
+        from { stroke-dashoffset: 36; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes heartBeat {
+        0%, 62%, 100% { transform: scale(1); opacity: 0.92; }
+        70% { transform: scale(1.24); opacity: 1; }
+        78% { transform: scale(0.95); }
+        85% { transform: scale(1.06); }
+      }
+      @keyframes ringBurst {
+        0%, 60% { transform: scale(0.5); opacity: 0; }
+        68% { transform: scale(0.9); opacity: 0.65; }
+        88%, 100% { transform: scale(1.75); opacity: 0; }
+      }
+      @keyframes pulseDot {
+        0%, 100% { opacity: 0.45; }
+        50% { opacity: 1; }
+      }
+      .ambient { animation: breathe 6.5s ease-in-out infinite; }
+      .feed-track { animation: feedScroll 11s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+      .beam { stroke-dasharray: 6 6; animation: beamFlow 1.4s linear infinite; }
+      .heart-core { transform-box: fill-box; transform-origin: center; animation: heartBeat 3.6s ease-in-out infinite; }
+      .heart-ring { transform-box: fill-box; transform-origin: center; animation: ringBurst 3.6s ease-out infinite; }
+      .live-dot { animation: pulseDot 2.2s ease-in-out infinite; }
+    </style>
+  </defs>
+
+  <g clip-path="url(#outerClip)">
+    <!-- Base canvas & ambient glows -->
+    <rect width="1200" height="380" fill="url(#bg)"/>
+    <rect width="1200" height="380" fill="url(#dots)"/>
+    <g class="ambient">
+      <rect width="1200" height="380" fill="url(#glowBlue)"/>
+      <rect width="1200" height="380" fill="url(#glowRose)"/>
+      <rect width="1200" height="380" fill="url(#glowTeal)"/>
+    </g>
+
+    <!-- Left column: Brand & pitch -->
+    <g transform="translate(56, 54)">
+      <!-- Eyebrow status pill -->
+      <rect x="0" y="0" width="234" height="28" rx="14" fill="#131722" stroke="#263044" stroke-width="1"/>
+      <circle cx="16" cy="14" r="4" fill="#32d583" class="live-dot"/>
+      <text x="29" y="18" class="mono" font-size="11.5" font-weight="600" fill="#cbd5e1" letter-spacing="0.4">RUST · RUNE GPU · ANDROID</text>
+
+      <!-- App mark + Wordmark -->
+      <g transform="translate(0, 48)">
+        <rect x="0" y="2" width="54" height="54" rx="15" fill="#121620" stroke="#2c3549" stroke-width="1.2"/>
+        <rect x="13" y="11" width="28" height="36" rx="6" fill="none" stroke="#5eb0ff" stroke-width="2.2"/>
+        <rect x="18" y="17" width="18" height="7" rx="2.5" fill="#ff3b5f"/>
+        <rect x="18" y="27" width="18" height="4" rx="2" fill="#e2e8f0" fill-opacity="0.85"/>
+        <rect x="18" y="34" width="12" height="4" rx="2" fill="#3dd6d0"/>
+
+        <text x="72" y="42" class="sans" font-size="46" font-weight="800" letter-spacing="-1.4" fill="url(#titleGrad)">Doomscroller</text>
+      </g>
+
+      <!-- Tagline -->
+      <text x="2" y="138" class="sans" font-size="17.5" font-weight="500" fill="#d3dae6">
+        Ultra-fast fullscreen vertical feed reader for X &amp; Instagram.
+      </text>
+      <text x="2" y="164" class="sans" font-size="15.5" font-weight="400" fill="#8b95a8">
+        Native Rust GPU rendering on Linux, paired with a tactile Android remote
+      </text>
+      <text x="2" y="187" class="sans" font-size="15.5" font-weight="400" fill="#8b95a8">
+        over Tailscale and one-tap AI research into T3 Code.
+      </text>
+
+      <!-- Metric pills row -->
+      <g transform="translate(0, 218)">
+        <g>
+          <rect x="0" y="0" width="136" height="48" rx="12" fill="#10131b" stroke="#222938" stroke-width="1"/>
+          <text x="14" y="21" class="sans" font-size="16" font-weight="700" fill="#5eb0ff">25 ms</text>
+          <text x="14" y="38" class="sans" font-size="11" font-weight="500" fill="#8b95a8">worst frame gap</text>
+        </g>
+        <g transform="translate(148, 0)">
+          <rect x="0" y="0" width="136" height="48" rx="12" fill="#10131b" stroke="#222938" stroke-width="1"/>
+          <text x="14" y="21" class="sans" font-size="16" font-weight="700" fill="#32d583">~74 MB</text>
+          <text x="14" y="38" class="sans" font-size="11" font-weight="500" fill="#8b95a8">parked in RAM</text>
+        </g>
+        <g transform="translate(296, 0)">
+          <rect x="0" y="0" width="144" height="48" rx="12" fill="#10131b" stroke="#222938" stroke-width="1"/>
+          <text x="14" y="21" class="sans" font-size="16" font-weight="700" fill="#3dd6d0">Send to T3</text>
+          <text x="14" y="38" class="sans" font-size="11" font-weight="500" fill="#8b95a8">local whisper + AI</text>
+        </g>
+        <g transform="translate(452, 0)">
+          <rect x="0" y="0" width="136" height="48" rx="12" fill="#10131b" stroke="#222938" stroke-width="1"/>
+          <text x="14" y="21" class="sans" font-size="16" font-weight="700" fill="#ff3b5f">0 ms wake</text>
+          <text x="14" y="38" class="sans" font-size="11" font-weight="500" fill="#8b95a8">Hyprland ws doom</text>
+        </g>
+      </g>
+    </g>
+
+    <!-- Right side: Animated Vertical Monitor + Tailscale Beam + Android Remote -->
+    <g>
+      <!-- Portrait Monitor bezel -->
+      <rect x="724" y="32" width="214" height="316" rx="22" fill="#12151e" stroke="#2b3346" stroke-width="1.5"/>
+      <rect x="734" y="42" width="194" height="296" rx="14" fill="#050608"/>
+
+      <!-- Scrolling X Feed inside Monitor -->
+      <g clip-path="url(#monitorClip)">
+        <g class="feed-track">
+          <!-- Post 1 -->
+          <g transform="translate(744, 54)">
+            <circle cx="12" cy="12" r="10" fill="#5eb0ff"/>
+            <rect x="28" y="5" width="64" height="6" rx="3" fill="#f1f5f9"/>
+            <circle cx="98" cy="8" r="4" fill="#5eb0ff"/>
+            <rect x="28" y="15" width="44" height="4.5" rx="2.2" fill="#64748b"/>
+            <!-- Sent badge -->
+            <rect x="122" y="4" width="52" height="16" rx="8" fill="#3dd6d0"/>
+            <text x="130" y="15" class="sans" font-size="8.5" font-weight="700" fill="#050608">Sent T3</text>
+            <!-- Body lines -->
+            <rect x="0" y="30" width="170" height="5.5" rx="2.7" fill="#e2e8f0" fill-opacity="0.9"/>
+            <rect x="0" y="41" width="136" height="5.5" rx="2.7" fill="#e2e8f0" fill-opacity="0.72"/>
+            <!-- Poll card -->
+            <rect x="0" y="54" width="174" height="17" rx="5" fill="#141822"/>
+            <rect x="0" y="54" width="122" height="17" rx="5" fill="#5eb0ff" fill-opacity="0.45"/>
+            <rect x="8" y="60" width="58" height="5" rx="2.5" fill="#ffffff"/>
+            <rect x="0" y="75" width="174" height="17" rx="5" fill="#141822"/>
+            <rect x="0" y="75" width="46" height="17" rx="5" fill="#2f3542"/>
+            <rect x="8" y="81" width="42" height="5" rx="2.5" fill="#cbd5e1"/>
+            <!-- Media grid -->
+            <rect x="0" y="100" width="85" height="64" rx="8" fill="url(#cardMedia1)"/>
+            <rect x="89" y="100" width="85" height="64" rx="8" fill="url(#cardMedia2)"/>
+            <!-- Community note -->
+            <rect x="0" y="172" width="174" height="32" rx="8" fill="#101824" stroke="#25354c" stroke-width="0.9"/>
+            <rect x="8" y="180" width="70" height="4.5" rx="2.2" fill="#5eb0ff"/>
+            <rect x="8" y="190" width="152" height="4.5" rx="2.2" fill="#cbd5e1" fill-opacity="0.78"/>
+            <line x1="-10" y1="214" x2="184" y2="214" stroke="#1e222b" stroke-width="1"/>
+          </g>
+
+          <!-- Post 2 (Article + Link preview) -->
+          <g transform="translate(744, 278)">
+            <circle cx="12" cy="12" r="10" fill="#3dd6d0"/>
+            <rect x="28" y="5" width="72" height="6" rx="3" fill="#f1f5f9"/>
+            <rect x="28" y="15" width="52" height="4.5" rx="2.2" fill="#64748b"/>
+            <rect x="134" y="4" width="40" height="16" rx="8" fill="#ff3b5f"/>
+            <text x="142" y="15" class="sans" font-size="8.5" font-weight="700" fill="#ffffff">Liked</text>
+            <!-- Article card -->
+            <rect x="0" y="30" width="174" height="96" rx="10" fill="#0e1118" stroke="#283040" stroke-width="1"/>
+            <rect x="1" y="31" width="172" height="48" rx="9" fill="url(#cardMedia1)"/>
+            <rect x="10" y="88" width="44" height="4" rx="2" fill="#8b95a8"/>
+            <rect x="10" y="98" width="144" height="6" rx="3" fill="#f8fafc"/>
+            <rect x="10" y="110" width="112" height="4.5" rx="2.2" fill="#94a3b8"/>
+          </g>
+        </g>
+      </g>
+
+      <!-- Animated Tailscale link beam -->
+      <path d="M 944 190 C 966 190, 974 190, 996 190" fill="none" stroke="#3dd6d0" stroke-width="2.2" stroke-linecap="round" class="beam"/>
+      <circle cx="944" cy="190" r="3.5" fill="#5eb0ff"/>
+      <circle cx="996" cy="190" r="3.5" fill="#3dd6d0"/>
+      <rect x="945" y="160" width="50" height="18" rx="9" fill="#101520" stroke="#263348" stroke-width="1"/>
+      <text x="970" y="172" text-anchor="middle" class="mono" font-size="8.5" font-weight="600" fill="#3dd6d0">:7666</text>
+
+      <!-- Android Remote mockup -->
+      <g transform="translate(1002, 54)">
+        <rect x="0" y="0" width="144" height="272" rx="24" fill="#12151e" stroke="#2e374b" stroke-width="1.5"/>
+        <rect x="8" y="8" width="128" height="256" rx="18" fill="#050608"/>
+        <!-- Segmented top switch -->
+        <rect x="16" y="18" width="90" height="20" rx="10" fill="#171a22"/>
+        <rect x="18" y="20" width="44" height="16" rx="8" fill="#f8fafc"/>
+        <text x="40" y="31" text-anchor="middle" class="sans" font-size="8.5" font-weight="700" fill="#050608">X</text>
+        <text x="84" y="31" text-anchor="middle" class="sans" font-size="8.5" font-weight="600" fill="#8b95a8">IG</text>
+        <circle cx="118" cy="28" r="10" fill="#171a22"/>
+        <circle cx="118" cy="28" r="3.5" fill="#94a3b8"/>
+
+        <!-- Touch pad with radial glow + animated heart burst -->
+        <rect x="16" y="46" width="112" height="122" rx="16" fill="#13161e"/>
+        <rect x="16" y="46" width="112" height="122" rx="16" fill="url(#phoneGlow)"/>
+        <rect x="26" y="58" width="54" height="6" rx="3" fill="#f8fafc"/>
+        <rect x="26" y="68" width="36" height="4" rx="2" fill="#8b95a8"/>
+        <rect x="26" y="80" width="88" height="4.5" rx="2.2" fill="#cbd5e1" fill-opacity="0.8"/>
+        <rect x="26" y="89" width="70" height="4.5" rx="2.2" fill="#cbd5e1" fill-opacity="0.6"/>
+
+        <!-- Animated heart burst on pad -->
+        <circle cx="72" cy="126" r="16" fill="none" stroke="#ff3b5f" stroke-width="2" class="heart-ring"/>
+        <path class="heart-core" d="M72 135 C72 135 59 127 59 119.5 C59 115.8 61.9 113 65.4 113 C68 113 70.3 114.5 72 116.8 C73.7 114.5 76 113 78.6 113 C82.1 113 85 115.8 85 119.5 C85 127 72 135 72 135 Z" fill="#ff3b5f"/>
+
+        <!-- 4 Action buttons: Like (red), Repost, Follow, Send to T3 (teal) -->
+        <rect x="16" y="176" width="25" height="28" rx="8" fill="#ff3b5f"/>
+        <rect x="45" y="176" width="25" height="28" rx="8" fill="#1c202a"/>
+        <rect x="74" y="176" width="25" height="28" rx="8" fill="#1c202a"/>
+        <rect x="103" y="176" width="25" height="28" rx="8" fill="#3dd6d0"/>
+
+        <!-- Thread + Open row -->
+        <rect x="16" y="210" width="54" height="20" rx="7" fill="#1c202a"/>
+        <rect x="74" y="210" width="54" height="20" rx="7" fill="#1c202a"/>
+        <!-- Auto scroll + speed row -->
+        <rect x="16" y="236" width="54" height="20" rx="7" fill="#1c202a"/>
+        <rect x="74" y="236" width="54" height="20" rx="7" fill="#1c202a"/>
+      </g>
+    </g>
+
+    <!-- Outer subtle border -->
+    <rect x="1" y="1" width="1198" height="378" rx="22" fill="none" stroke="url(#borderShine)" stroke-width="1.5"/>
+  </g>
+</svg>

@@ -1,0 +1,12 @@
+[Unit]
+Description=Phone remote for the doomscroller (Tailscale only)
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/doom remote
+Restart=on-failure
+RestartSec=10
+MemoryMax=64M
+
+[Install]
+WantedBy=graphical-session.target

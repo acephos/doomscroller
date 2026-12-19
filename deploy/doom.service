@@ -1,0 +1,19 @@
+[Unit]
+Description=Doomscroller, parked and ready to open instantly
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/doom --parked
+Restart=on-failure
+RestartSec=3
+Environment=MALLOC_ARENA_MAX=2
+# Freed memory goes back to the system at once.
+Environment=MALLOC_TRIM_THRESHOLD_=131072 MALLOC_MMAP_THRESHOLD_=131072
+Environment=GST_PLUGIN_FEATURE_RANK=vah264dec:MAX,fdkaacdec:MAX,faad:MAX,avdec_aac:NONE,avdec_aac_fixed:NONE,avdec_h264:NONE
+Environment=VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_hasvk_icd.json
+# Scrolling comes before builds and other agents.
+CPUWeight=1000
+
+[Install]
+WantedBy=graphical-session.target
