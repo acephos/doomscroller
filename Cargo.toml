@@ -1,0 +1,31 @@
+[package]
+name = "doomscroller"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "doom"
+path = "src/main.rs"
+
+[dependencies]
+# deploy/rune.sh puts it there: Rune at e469516 without the ASCII shaping tables.
+rune = { path = "../rune-doom/crates/rune" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
+strip = "debuginfo"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# For iterating: cargo build --profile quick
+[profile.quick]
+inherits = "release"
+lto = "off"
+incremental = true
+codegen-units = 16

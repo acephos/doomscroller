@@ -1,0 +1,14 @@
+[Unit]
+Description=Doomscroller, parked and ready to open instantly
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/doom --parked
+Restart=on-failure
+RestartSec=3
+# Scrolling comes before builds and other agents.
+CPUWeight=1000
+
+[Install]
+WantedBy=graphical-session.target

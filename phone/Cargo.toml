@@ -1,0 +1,26 @@
+[package]
+name = "doom-phone"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "doom-phone"
+path = "src/main.rs"
+
+[dependencies]
+rune = { path = "../../rune-doom/crates/rune", default-features = false, features = ["accessibility", "text-edit", "jpeg", "png", "embedded-fonts", "uber-shaders", "partial-damage", "retained-paint"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
