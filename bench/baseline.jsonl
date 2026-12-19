@@ -1,0 +1,2 @@
+{"feed":"x","window_ms":458,"pss_mb":166.4,"peak_pss_mb":166.4,"private_mb":160.6,"anon_mb":85.8,"gpu_total_mb":101.9,"gpu_resident_mb":100.6,"cpu_pct_of_one_core":49.7,"gpu_awake_pct":93.7,"threads":23,"binary_mb":55.7}
+{"feed":"ig","window_ms":548,"pss_mb":174.2,"peak_pss_mb":176.1,"private_mb":168.3,"anon_mb":94.1,"gpu_total_mb":84.7,"gpu_resident_mb":83.4,"cpu_pct_of_one_core":33.2,"gpu_awake_pct":67.4,"threads":30,"binary_mb":55.7}
