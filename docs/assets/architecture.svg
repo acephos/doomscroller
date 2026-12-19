@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="Doomscroller system architecture: Android remote, Rune GPU monitor app, on-demand Chromium CDP engine, and T3 Code Social Finds pipeline">
+  <defs>
+    <linearGradient id="archBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#080a0f"/>
+      <stop offset="100%" stop-color="#0c0f17"/>
+    </linearGradient>
+    <pattern id="archGrid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#ffffff" stroke-opacity="0.03" stroke-width="1"/>
+    </pattern>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      @keyframes dashRight {
+        from { stroke-dashoffset: 32; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes dashLeft {
+        from { stroke-dashoffset: 0; }
+        to { stroke-dashoffset: 32; }
+      }
+      @keyframes nodePulse {
+        0%, 100% { opacity: 0.55; }
+        50% { opacity: 1; }
+      }
+      .flow-r { stroke-dasharray: 6 6; animation: dashRight 1.3s linear infinite; }
+      .flow-l { stroke-dasharray: 6 6; animation: dashLeft 1.6s linear infinite; }
+      .dot { animation: nodePulse 2.4s ease-in-out infinite; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="358" rx="20" fill="url(#archBg)" stroke="#232a3a" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1196" height="356" rx="19" fill="url(#archGrid)"/>
+
+  <!-- Header -->
+  <text x="36" y="40" class="mono" font-size="11.5" font-weight="700" fill="#8b95a8" letter-spacing="1.2">SYSTEM ARCHITECTURE</text>
+  <text x="36" y="62" class="sans" font-size="14.5" font-weight="500" fill="#cbd5e1">Four decoupled processes — instant GPU rendering on the display, zero background browser bloat, and async AI research.</text>
+
+  <!-- Node 1: Android Remote -->
+  <g transform="translate(36, 98)">
+    <rect width="236" height="224" rx="16" fill="#10141f" stroke="#2c3852" stroke-width="1.3"/>
+    <rect x="16" y="0" width="204" height="3.5" rx="1.75" fill="#ff3b5f"/>
+    <circle cx="22" cy="28" r="5" fill="#ff3b5f" class="dot"/>
+    <text x="36" y="32" class="sans" font-size="15.5" font-weight="700" fill="#f8fafc">Android Remote</text>
+    <text x="16" y="54" class="mono" font-size="11" fill="#ff7a92">phone/ · doom.apk (21 MB)</text>
+    <line x1="16" y1="68" x2="220" y2="68" stroke="#1f2738" stroke-width="1"/>
+    <text x="16" y="92" class="sans" font-size="12.5" fill="#cbd5e1">• Rune native Android UI</text>
+    <text x="16" y="114" class="sans" font-size="12.5" fill="#cbd5e1">• Open Runde + Phosphor icons</text>
+    <text x="16" y="136" class="sans" font-size="12.5" fill="#cbd5e1">• Touch pad, double-tap bursts</text>
+    <text x="16" y="158" class="sans" font-size="12.5" fill="#cbd5e1">• Thread, media &amp; T3 sheet</text>
+    <text x="16" y="180" class="sans" font-size="12.5" fill="#cbd5e1">• Live remote sign-in viewer</text>
+    <rect x="16" y="194" width="204" height="18" rx="6" fill="#171d2c"/>
+    <text x="118" y="206.5" text-anchor="middle" class="mono" font-size="10" fill="#94a3b8">Tailscale-only TCP :7666</text>
+  </g>
+
+  <!-- Link 1 <-> 2 -->
+  <g>
+    <path d="M 272 194 L 340 194" fill="none" stroke="#ff3b5f" stroke-width="2" class="flow-r"/>
+    <path d="M 272 222 L 340 222" fill="none" stroke="#5eb0ff" stroke-width="2" class="flow-l"/>
+    <text x="306" y="185" text-anchor="middle" class="mono" font-size="9.5" fill="#cbd5e1">cmds</text>
+    <text x="306" y="240" text-anchor="middle" class="mono" font-size="9.5" fill="#94a3b8">status</text>
+  </g>
+
+  <!-- Node 2: Monitor App -->
+  <g transform="translate(340, 98)">
+    <rect width="256" height="224" rx="16" fill="#10141f" stroke="#2c3e5e" stroke-width="1.3"/>
+    <rect x="16" y="0" width="224" height="3.5" rx="1.75" fill="#5eb0ff"/>
+    <circle cx="22" cy="28" r="5" fill="#5eb0ff" class="dot"/>
+    <text x="36" y="32" class="sans" font-size="15.5" font-weight="700" fill="#f8fafc">Monitor App</text>
+    <text x="16" y="54" class="mono" font-size="11" fill="#7ec2ff">src/app.rs · doom.service</text>
+    <line x1="16" y1="68" x2="240" y2="68" stroke="#1f2738" stroke-width="1"/>
+    <text x="16" y="92" class="sans" font-size="12.5" fill="#cbd5e1">• Fullscreen 1080×1920 Rune GPU</text>
+    <text x="16" y="114" class="sans" font-size="12.5" fill="#cbd5e1">• Virtualised X feed, threads &amp; IG</text>
+    <text x="16" y="136" class="sans" font-size="12.5" fill="#cbd5e1">• Polls, notes, articles, previews</text>
+    <text x="16" y="158" class="sans" font-size="12.5" fill="#cbd5e1">• Hardware video decode + cache</text>
+    <text x="16" y="180" class="sans" font-size="12.5" fill="#cbd5e1">• Parked on Hyprland ws doom</text>
+    <rect x="16" y="194" width="224" height="18" rx="6" fill="#171d2c"/>
+    <text x="128" y="206.5" text-anchor="middle" class="mono" font-size="10" fill="#94a3b8">Unix IPC: doom.sock · ~74 MB</text>
+  </g>
+
+  <!-- Link 2 -> 3 (top) & 2 -> 4 (bottom) -->
+  <g>
+    <path d="M 596 164 C 634 164, 634 146, 672 146" fill="none" stroke="#b48cff" stroke-width="2" class="flow-r"/>
+    <path d="M 596 184 C 634 184, 634 168, 672 168" fill="none" stroke="#5eb0ff" stroke-width="2" class="flow-l"/>
+    <text x="634" y="138" text-anchor="middle" class="mono" font-size="9.5" fill="#c4b5fd">CDP</text>
+
+    <path d="M 596 266 C 634 266, 634 266, 672 266" fill="none" stroke="#3dd6d0" stroke-width="2.2" class="flow-r"/>
+    <text x="634" y="256" text-anchor="middle" class="mono" font-size="9.5" fill="#5eead4">share</text>
+  </g>
+
+  <!-- Node 3: On-Demand Headless Engine (top right) -->
+  <g transform="translate(672, 98)">
+    <rect width="492" height="104" rx="16" fill="#10141f" stroke="#383058" stroke-width="1.3"/>
+    <rect x="16" y="0" width="460" height="3.5" rx="1.75" fill="#b48cff"/>
+    <circle cx="22" cy="26" r="5" fill="#b48cff" class="dot"/>
+    <text x="36" y="30" class="sans" font-size="15" font-weight="700" fill="#f8fafc">On-Demand Headless Browser Engine</text>
+    <text x="476" y="30" text-anchor="end" class="mono" font-size="10.5" fill="#c4b5fd">src/engine.rs + feed.rs</text>
+    <text x="16" y="55" class="sans" font-size="12.5" fill="#cbd5e1">Spawns Chromium via CDP only when fetching feeds, opening X threads, or</text>
+    <text x="16" y="73" class="sans" font-size="12.5" fill="#cbd5e1">pressing Like / Repost / Follow / Save — then closes cleanly at rest.</text>
+    <text x="16" y="92" class="mono" font-size="9.8" fill="#8b95a8">GraphQL &amp; HTML extraction · blocks media bytes · multi-account profiles</text>
+  </g>
+
+  <!-- Node 4: T3 Code · Social Finds (bottom right) -->
+  <g transform="translate(672, 218)">
+    <rect width="492" height="104" rx="16" fill="#10141f" stroke="#224448" stroke-width="1.3"/>
+    <rect x="16" y="0" width="460" height="3.5" rx="1.75" fill="#3dd6d0"/>
+    <circle cx="22" cy="26" r="5" fill="#3dd6d0" class="dot"/>
+    <text x="36" y="30" class="sans" font-size="15" font-weight="700" fill="#f8fafc">T3 Code · Social Finds Pipeline</text>
+    <text x="476" y="30" text-anchor="end" class="mono" font-size="10.5" fill="#5eead4">src/share.rs</text>
+    <text x="16" y="55" class="sans" font-size="12.5" fill="#cbd5e1">Saves post + top replies to post.json → spawns a Gemini Helium thread</text>
+    <text x="16" y="73" class="sans" font-size="12.5" fill="#cbd5e1">(high thinking) → ffmpeg stills + whisper.cpp speech → web &amp; GitHub check.</text>
+    <text x="16" y="92" class="mono" font-size="9.8" fill="#8b95a8">Auto-grouped in Social Finds · phone-ready verdict · notifies on finish</text>
+  </g>
+</svg>
