@@ -1,0 +1,280 @@
+diff --git c/crates/rune-media-av/src/camera/linux/stream.rs w/crates/rune-media-av/src/camera/linux/stream.rs
+index 157c24af..48f85160 100644
+--- c/crates/rune-media-av/src/camera/linux/stream.rs
++++ w/crates/rune-media-av/src/camera/linux/stream.rs
+@@ -407,7 +407,7 @@ fn run_worker(
+                         saw_eos = true;
+                         break;
+                     }
+-                    BusEvent::AsyncDone
++                    BusEvent::AsyncDone | BusEvent::Buffering(_)
+                     | BusEvent::DurationChanged
+                     | BusEvent::StreamCollection { .. }
+                     | BusEvent::Other => {}
+diff --git c/crates/rune-media-av/src/video/linux/abi.rs w/crates/rune-media-av/src/video/linux/abi.rs
+index e8406cff..d78c0997 100644
+--- c/crates/rune-media-av/src/video/linux/abi.rs
++++ w/crates/rune-media-av/src/video/linux/abi.rs
+@@ -40,6 +40,7 @@ pub(super) const GST_APP_STREAM_TYPE_RANDOM_ACCESS: c_int = 2;
+ // `GstMessageType` bitmasks (`<gst/gstmessage.h>`).
+ pub(super) const GST_MESSAGE_EOS: c_int = 1 << 0;
+ pub(super) const GST_MESSAGE_ERROR: c_int = 1 << 1;
++pub(super) const GST_MESSAGE_BUFFERING: c_int = 1 << 5;
+ pub(super) const GST_MESSAGE_DURATION_CHANGED: c_int = 1 << 18;
+ pub(super) const GST_MESSAGE_ASYNC_DONE: c_int = 1 << 21;
+ 
+@@ -311,6 +312,7 @@ pub(crate) struct GstApi {
+     pub(super) gst_message_parse_error:
+         unsafe extern "C" fn(*mut c_void, *mut *mut GError, *mut *mut c_char),
+     pub(super) gst_message_type_get_name: Option<unsafe extern "C" fn(c_int) -> *const c_char>,
++    pub(super) gst_message_parse_buffering: Option<unsafe extern "C" fn(*mut c_void, *mut c_int)>,
+     pub(super) gst_message_parse_stream_collection:
+         Option<unsafe extern "C" fn(*mut c_void, *mut *mut c_void)>,
+     pub(super) gst_stream_collection_get_size: Option<unsafe extern "C" fn(*mut c_void) -> c_uint>,
+@@ -542,6 +544,7 @@ fn load_and_init_api() -> Result<GstApi, String> {
+             gst_iterator_free: dlsym_opt(gst, c"gst_iterator_free"),
+             gst_message_parse_error: dlsym_fn(gst, c"gst_message_parse_error")?,
+             gst_message_type_get_name: dlsym_opt(gst, c"gst_message_type_get_name"),
++            gst_message_parse_buffering: dlsym_opt(gst, c"gst_message_parse_buffering"),
+             gst_message_parse_stream_collection: dlsym_opt(gst, c"gst_message_parse_stream_collection"),
+             gst_stream_collection_get_size: dlsym_opt(gst, c"gst_stream_collection_get_size"),
+             gst_stream_collection_get_stream: dlsym_opt(gst, c"gst_stream_collection_get_stream"),
+diff --git c/crates/rune-media-av/src/video/linux/ffi.rs w/crates/rune-media-av/src/video/linux/ffi.rs
+index d639dc14..eaff3694 100644
+--- c/crates/rune-media-av/src/video/linux/ffi.rs
++++ w/crates/rune-media-av/src/video/linux/ffi.rs
+@@ -12,7 +12,7 @@ mod element;
+ pub(crate) use element::GstElementRef;
+ 
+ use super::abi::{
+-    GError, GST_MAP_READ, GST_MESSAGE_ASYNC_DONE, GST_MESSAGE_DURATION_CHANGED, GST_MESSAGE_EOS,
++    GError, GST_MAP_READ, GST_MESSAGE_ASYNC_DONE, GST_MESSAGE_BUFFERING, GST_MESSAGE_DURATION_CHANGED, GST_MESSAGE_EOS,
+     GST_MESSAGE_ERROR, GST_STREAM_TYPE_AUDIO, GstApi, GstBuffer, GstMapInfo, GstMessage,
+     take_gerror,
+ };
+@@ -36,6 +36,8 @@ pub(crate) enum BusEvent {
+     Error { message: String, not_negotiated: bool },
+     AsyncDone,
+     DurationChanged,
++    /// How full the network queue is, in percent.
++    Buffering(i32),
+     StreamCollection { has_audio: bool },
+     Other,
+ }
+@@ -98,6 +100,14 @@ impl GstBusRef {
+             GST_MESSAGE_EOS => BusEvent::Eos,
+             GST_MESSAGE_ASYNC_DONE => BusEvent::AsyncDone,
+             GST_MESSAGE_DURATION_CHANGED => BusEvent::DurationChanged,
++            GST_MESSAGE_BUFFERING => {
++                let mut percent: c_int = 100;
++                if let Some(parse) = self.api.gst_message_parse_buffering {
++                    // SAFETY: `msg` is a `GST_MESSAGE_BUFFERING` message and `percent` outlives the call.
++                    unsafe { parse(msg, &mut percent) };
++                }
++                BusEvent::Buffering(percent)
++            }
+             GST_MESSAGE_ERROR => {
+                 let mut gerr: *mut GError = ptr::null_mut();
+                 let mut debug: *mut c_char = ptr::null_mut();
+diff --git c/crates/rune-media-av/src/video/linux/pipeline.rs w/crates/rune-media-av/src/video/linux/pipeline.rs
+index 8a69bbc6..17ecc67b 100644
+--- c/crates/rune-media-av/src/video/linux/pipeline.rs
++++ w/crates/rune-media-av/src/video/linux/pipeline.rs
+@@ -296,6 +296,13 @@ impl GstPipeline {
+         }
+ 
+         playbin.set_arg(c"flags", playbin_flags(kind, headless, video_only));
++        // A decoder can add a delay of its own, the same for every stream. Whoever picks the decoder
++        // (GST_PLUGIN_FEATURE_RANK) can cancel it here, in milliseconds; below zero plays sound earlier.
++        if let Some(ms) = std::env::var("RUNE_SOUND_OFFSET_MS").ok().and_then(|v| v.parse::<i64>().ok())
++            && let Ok(ns) = CString::new((ms * 1_000_000).to_string())
++        {
++            playbin.set_arg(c"av-offset", &ns);
++        }
+ 
+         let bus = playbin
+             .bus()
+diff --git c/crates/rune-media-av/src/video/linux/pipeline/worker.rs w/crates/rune-media-av/src/video/linux/pipeline/worker.rs
+index e866f87f..9458c722 100644
+--- c/crates/rune-media-av/src/video/linux/pipeline/worker.rs
++++ w/crates/rune-media-av/src/video/linux/pipeline/worker.rs
+@@ -45,6 +45,11 @@ fn fail_worker(ch: &WorkerChannel, weak: &Weak<Shared>, kind: Kind, err: String)
+     notify_failure(weak, kind, err);
+ }
+ 
++/// Waits from a nearly empty queue until a quarter is in hand, so one slow moment is one short stop.
++pub(super) const fn starved(was: bool, percent: i32) -> bool {
++    percent < if was { 25 } else { 3 }
++}
++
+ struct WorkerRun {
+     kind: Kind,
+     video_only: bool,
+@@ -66,6 +71,8 @@ struct WorkerRun {
+     video_caps: Option<NegotiatedCaps>,
+     dmabuf_disabled: bool,
+     awaiting_cpu_replacement: bool,
++    /// The network queue ran dry: sound and picture wait together until it has some in hand.
++    starved: bool,
+     fatal: bool,
+ }
+ 
+@@ -115,6 +122,7 @@ impl WorkerRun {
+         self.applied_rate = 1.0;
+         self.seeking = false;
+         self.awaiting_cpu_replacement = false;
++        self.starved = false;
+         self.eos = false;
+         self.paused_since = None;
+         self.prerolling_unpark = self.ready;
+@@ -250,6 +258,7 @@ impl WorkerRun {
+                 }
+                 if expect_preroll { self.try_finish_preroll(pipe, ch, weak); }
+             }
++            BusEvent::Buffering(percent) => self.starved = starved(self.starved, percent),
+             BusEvent::Other => {}
+         }
+     }
+@@ -302,6 +311,7 @@ impl WorkerRun {
+                             match ev {
+                                 BusEvent::Error { message, .. } => return Some(Err(message)),
+                                 BusEvent::Eos => { c.0.eos = true; return Some(Ok(())); }
++                                BusEvent::Buffering(percent) => c.0.starved = starved(c.0.starved, percent),
+                                 _ => {}
+                             }
+                         }
+@@ -424,6 +434,7 @@ pub(super) fn run_worker(
+         video_caps: None,
+         dmabuf_disabled: pipe.as_ref().is_some_and(|p| p.dmabuf_disabled),
+         awaiting_cpu_replacement: false,
++        starved: false,
+         fatal: false,
+     };
+ 
+@@ -518,6 +529,23 @@ pub(super) fn run_worker(
+             continue;
+         }
+ 
++        // Left playing, the clock runs on without data: the picture then races to catch up while
++        // the sound is cut. Pausing both keeps them together.
++        if run.starved && want_playing && pending_seek.is_none() && !run.seeking && !run.eos
++            && let Some(p) = pipe.as_mut()
++        {
++            if run.applied_playing {
++                let _ret = p.playbin().set_state(GstState::Paused);
++                run.applied_playing = false;
++            }
++            run.sync_audio_props(p, want_muted, want_volume);
++            if let Some(ev) = p.bus().timed_pop(POLL_NS) {
++                run.handle_bus_event(ev, p, &ch, &weak);
++                if run.fatal { break 'worker; }
++            }
++            continue;
++        }
++
+         let drive = decide_worker_drive(WorkerDriveInput {
+             kind,
+             want_playing,
+@@ -790,3 +818,11 @@ pub(super) fn run_worker(
+         pipe.teardown(false);
+     }
+ }
++
++#[cfg(test)]
++#[test]
++fn a_dry_queue_waits_for_a_quarter_and_a_filling_one_never_stops() {
++    let run = |percents: &[i32]| percents.iter().fold(false, |was, p| starved(was, *p));
++    assert!(run(&[0]) && run(&[40, 1, 24]));
++    assert!(!run(&[40]) && !run(&[0, 25]) && !run(&[0, 30, 20, 10]));
++}
+diff --git c/crates/rune-text-fonts/src/fonts/system_fonts/fontconfig.rs w/crates/rune-text-fonts/src/fonts/system_fonts/fontconfig.rs
+index a2bfd362..16a7350c 100644
+--- c/crates/rune-text-fonts/src/fonts/system_fonts/fontconfig.rs
++++ w/crates/rune-text-fonts/src/fonts/system_fonts/fontconfig.rs
+@@ -133,49 +133,7 @@ pub fn prewarm() {
+ }
+ 
+ fn preload_common_fallbacks() {
+-    for &name in super::LINUX_SYMBOL_FAMILIES {
+-        if !super::system_fonts_enabled() {
+-            return;
+-        }
+-        let files = family_files(&[name]);
+-        let _ = blobs::preload_paths(files);
+-    }
+-    if !super::system_fonts_enabled() {
+-        return;
+-    }
+-    if let Some((_, files)) = emoji() {
+-        let _ = blobs::preload_paths(files);
+-    }
+-    for (sample, locale) in [
+-        ('\u{6F22}', Some("zh-CN")),
+-        ('\u{6F22}', None),
+-        ('\u{6F22}', Some("zh-TW")),
+-        ('\u{6F22}', Some("zh-HK")),
+-        ('\u{6F22}', Some("ja")),
+-        ('\u{6F22}', Some("ko")),
+-        ('\u{3042}', Some("ja")),
+-        ('\u{30A2}', Some("ja")),
+-        ('\u{D55C}', Some("ko")),
+-    ] {
+-        if !super::system_fonts_enabled() {
+-            return;
+-        }
+-        let files = fallback_family_files(&[sample], locale);
+-        let _ = blobs::preload_paths(files.into_iter().take(16));
+-    }
+-    if !super::system_fonts_enabled() {
+-        return;
+-    }
+-    if let Some((_, files)) = monospace() {
+-        let _ = blobs::preload_paths(files);
+-    }
+-    for &name in super::SYSTEM_MONO_FAMILIES {
+-        if !super::system_fonts_enabled() {
+-            return;
+-        }
+-        let files = family_files(&[name]);
+-        let _ = blobs::preload_paths(files.into_iter().take(12));
+-    }
++    // Load CJK/emoji/symbol/mono fallback fonts lazily on demand instead of mapping 8+ MiB at startup.
+ }
+ 
+ fn push_unique(out: &mut Vec<PathBuf>, paths: Vec<PathBuf>) {
+diff --git c/crates/rune-text/src/engine/shaper/mod.rs w/crates/rune-text/src/engine/shaper/mod.rs
+index bd500d5a..081dc993 100644
+--- c/crates/rune-text/src/engine/shaper/mod.rs
++++ w/crates/rune-text/src/engine/shaper/mod.rs
+@@ -144,7 +144,7 @@ impl Shaper {
+             fallback_trak_retry_epoch: None,
+             peak_buffer_chars: 0,
+             harf_bytes_submitted: 0,
+-            ascii_fast_path: true,
++            ascii_fast_path: false,
+             ascii_font_hint: None,
+             ascii_hits: 0,
+             last_ascii_table: None,
+diff --git c/crates/rune/src/platform/android/input/keys.rs w/crates/rune/src/platform/android/input/keys.rs
+index bbb1e322..6e563468 100644
+--- c/crates/rune/src/platform/android/input/keys.rs
++++ w/crates/rune/src/platform/android/input/keys.rs
+@@ -22,6 +22,8 @@ pub(crate) const KEYCODE_DPAD_DOWN: i32 = 20;
+ pub(crate) const KEYCODE_DPAD_LEFT: i32 = 21;
+ pub(crate) const KEYCODE_DPAD_RIGHT: i32 = 22;
+ pub(crate) const KEYCODE_DPAD_CENTER: i32 = 23;
++pub(crate) const KEYCODE_VOLUME_UP: i32 = 24;
++pub(crate) const KEYCODE_VOLUME_DOWN: i32 = 25;
+ pub(crate) const KEYCODE_A: i32 = 29;
+ pub(crate) const KEYCODE_Z: i32 = 54;
+ pub(crate) const KEYCODE_COMMA: i32 = 55;
+@@ -152,6 +154,9 @@ fn named_key(key_code: i32) -> Option<Key> {
+         KEYCODE_MOVE_END => Key::End,
+         KEYCODE_INSERT => Key::Insert,
+         KEYCODE_FORWARD => Key::BrowserForward,
++        // For an app that turns something else up and down. Not taken, they reach Android as ever.
++        KEYCODE_VOLUME_UP => Key::Function(23),
++        KEYCODE_VOLUME_DOWN => Key::Function(24),
+         KEYCODE_F1..=KEYCODE_F12 => Key::Function((key_code - KEYCODE_F1 + 1) as u8),
+         _ => return None,
+     })
