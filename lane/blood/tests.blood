@@ -1,0 +1,137 @@
+namespace lane
+
+test "first words tell downloads from phones" {
+    assert kind_of("GET /", "") == .Asking
+    assert kind_of("HEAD ", "") == .Asking
+    assert kind_of("S\n", "") == .Deck
+    assert kind_of("L eye", "") == .Deck
+    assert kind_of("G", "") == .New
+    assert kind_of("HE", "") == .New
+    assert kind_of("GEX", "") == .Deck
+}
+
+test "a phone may have to say its first line" {
+    for yes in ["DOOM2\n", "DOOM2\r\nnear\n", "DOOM2\nlane a.b\n"] { assert kind_of(yes, "DOOM2") == .Deck }
+    for not_yet in ["", "D", "DOOM2", "DOOM2\r", "GET / "] { assert kind_of(not_yet, "DOOM2") == .New }
+    for no in ["GET / HTTP/1.1\r\n", "DOOM3\n", "DOOM2 \n", "\n", "nothing at all"] { assert kind_of(no, "DOOM2") == .Asking }
+}
+
+test "a browser is told by its first line" {
+    for yes in ["POST / HTTP/1.1", "OPTIONS /x HTTP/1.0\r", "PRI * HTTP/2.0"] { assert a_request(yes) }
+    for no in ["S", "N", "R -", "lane a1.b2", "HTTP/1.1", "Q p-1 {\"find\":\"GET / HTTP/1.1\"}", "#3 Q p-1 {\"message\":\"POST / HTTP/1.1\"}"] {
+        assert !a_request(no)
+    }
+}
+
+test "a request ends with an empty line" {
+    assert whole_request("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert whole_request("GET /\n\n")
+    assert !whole_request("GET / HTTP/1.1\r\nHost: x\r\n")
+}
+
+test "addresses" {
+    let .Some(a) = address("127.0.0.1:7668") else { assert false; return }
+    assert a.ip == 0x0100007F
+    assert a.port == 0xF41D
+    for no in ["127.0.0.1", "127.0.0:1", "127.0.0.256:1", "a.b.c.d:1", "1.1.1.1:70000", "::1:7668", ""] { assert address(no) == .None }
+}
+
+test "numbered lines" {
+    let .Some((n, at)) = numbered("#12 next one") else { assert false; return }
+    assert n == 12
+    assert at == 4
+    for no in ["", "#", "# x", "#x y", "12 next", "#12"] { assert numbered(no).is_none() }
+    assert numbered("#12 ").is_some()
+}
+
+test "what the phone has is not sent again" {
+    let l = Lane { head: "a.b", done: 7 }
+    assert l.add("one", 0) == 1
+    assert l.add("two", 0) == 2
+    assert l.datagrams() == ["a.b 7\n#1 one\n#2 two\n"]
+    l.heard(1)
+    assert l.datagrams() == ["a.b 7\n#2 two\n"]
+    let big = ""
+    for _ in 0..1200u64 { big.push("x") }
+    l.add(big, 0)
+    l.add("after", 0)
+    assert l.datagrams() == ["a.b 7\n#2 two\n#4 after\n"] // the long one comes over TCP, and nothing of it is kept
+    assert l.said.len() == 2
+    l.heard(4)
+    assert l.datagrams().is_empty()
+}
+
+test "no datagram is too big, and only a few go out at once" {
+    let l = Lane { head: "a.b" }
+    let some = ""
+    for _ in 0..300u64 { some.push("y") }
+    for _ in 0..100u64 { l.add(some, 0); () }
+    let out = l.datagrams()
+    assert out.len() == MOST
+    for d in out { assert d.len() <= ROOM }
+    for _ in 0..300u64 { l.add("z", 0); () }
+    assert l.said.len() == KEPT
+}
+
+test "again after 40 ms, then slower, and never for what is old" {
+    let l = Lane { head: "a.b" }
+    assert !l.due(1)
+    l.add("x", 1000)
+    assert !l.due(40999)
+    assert l.due(41000)
+    assert !l.due(120000)
+    assert l.due(121000)
+    assert l.due(400000)
+    assert l.wait == SLOWEST
+    assert !l.due(4000000)
+    assert l.at == 0
+}
+
+test "an app that was in front and went quiet has left the screen" {
+    let l = Lane { head: "a.b" }
+    assert l.looked_at(1000 * SECOND) // it has never sent a datagram: there may be none on its network
+    l.peer = Address { port: 5 }
+    l.seen = 10 * SECOND
+    assert l.looked_at(16 * SECOND)
+    assert !l.looked_at(17 * SECOND)
+}
+
+fn has(b: [u8], name: str) -> str { std.text.from_utf8_slice(field(b, name)) ?? "?" }
+
+test "JSON is read where it lies" {
+    let j = " {\"a\" : [1, {\"b\":\"}]\\\"\"}] ,\"t\":\"x\\\\\",\"n\":-1.5e3,\"o\":{\"a\":2},\"z\":null}\n"
+    let b = whole(j)
+    assert b.len() == j.len() - 2
+    assert has(b, "a") == "[1, {\"b\":\"}]\\\"\"}]"
+    assert has(b, "t") == "\"x\\\\\""
+    assert has(b, "n") == "-1.5e3"
+    assert has(field(b, "o"), "a") == "2"
+    assert has(b, "z") == "null"
+    assert has(b, "b") == ""
+    let at: u64 = 0
+    let n: u64 = 0
+    while next_entry("[1,\"a,b\" , [] ,{}, true]", mut at) is .Some(_) { n += 1 }
+    assert n == 5
+}
+
+test "what is cut short has no end, wherever it is cut" {
+    let deep = "{\"a\":[{\"text\":\"${"words and { [ } ] in them ".repeat(9)}\\\"\",\"b\":[[],[1],{}]},${"{\"x\":\"y\"},".repeat(30)}7]}"
+    let b: [u8] = deep
+    assert value_end(b, 0) == b.len()
+    for i in 1..b.len() { assert value_end(b[0..i], 0) == 0 }
+    for i in 0..40u64 {
+        let more = "${" ".repeat(i)}$deep, and more ] } \""
+        assert value_end(more, i) == i + b.len()
+    }
+    for no in ["", "{", "[", "\"", "\"a", "{\"a", "{\"a\":", "}", "]", "a", "{:", "{,", "\\"] {
+        let at: u64 = 0
+        while next_entry(no, mut at) is .Some(e) { assert e.v1 <= no.len() }
+        assert whole(no).len() == 0
+        assert field(no, "a").len() == 0
+    }
+}
+
+test "numbers" {
+    for w in [("7", 7u64), ("0", 0), ("-1", 0), ("1.5", 0), ("", 0), ("null", 0), ("99999999999999999999", 0)] { assert count(w.0) == w.1 }
+    for w in [("7.9", 7u64), ("1.5e-7", 0), ("1e300", 4294967295), ("-3.0", 0), ("null", 0), ("12", 12)] { assert seconds(w.0) == w.1 }
+}

@@ -1,0 +1,87 @@
+/// Reading and writing words and numbers.
+namespace lane
+
+pub fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// The whole of `s` as a number.
+pub fn number(s: str) -> Option<u64> {
+    let b: [u8] = s
+    if b.len() == 0 || b.len() > 19 { return .None }
+    let n: u64 = 0
+    for i in 0..b.len() {
+        if !digit(b[i]) { return .None }
+        n = n * 10 + (b[i] - '0').to_u64()
+    }
+    .Some(n)
+}
+
+/// Writes several pieces, one behind the other. In one place, which keeps the programs small.
+@inline(never) pub fn add(mut out: std.bytes.Bytes, a: [u8], b: [u8], c: [u8]) {
+    out.push_bytes(a)
+    out.push_bytes(b)
+    out.push_bytes(c)
+}
+
+/// What stands before and after the first `mark`.
+pub fn split(s: str, mark: str) -> Option<(str, str)> {
+    let at = try { s.find(mark)? } catch { NotFound {} => return .None }
+    .Some((s[0..at].clone(), s[at + mark.len()..s.len()].clone()))
+}
+
+/// The next whole line, without its end; `at` moves behind it.
+pub fn next_line(b: [u8], mut at: u64) -> Option<[u8]> from { b } {
+    if at >= b.len() { return .None }
+    let end = std.bytes.find_byte(b, at, b.len(), '\n')
+    if end >= b.len() { return .None }
+    let from = at
+    at = end + 1
+    .Some(b[from..end])
+}
+
+/// Drops the first `n` bytes. A buffer that is empty after something large gives its room back.
+pub fn consume(mut b: std.bytes.Bytes, n: u64) {
+    b.consume(n)
+    if n > 8192 && b.is_empty() { b = std.bytes.Bytes.new() }
+}
+
+/// `s` as JSON.
+pub fn quote(mut out: std.bytes.Bytes, s: str) {
+    let b: [u8] = s
+    out.push_byte('"')
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == '"' || c == '\\' {
+            out.push_byte('\\')
+            out.push_byte(c)
+        } else if c < 32 {
+            out.push_str("\\u00")
+            out.push_byte('0' + c / 16)
+            let low = c % 16
+            out.push_byte(if low < 10 { '0' + low } else { 'a' + (low - 10) })
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.push_byte('"')
+}
+
+pub fn quoted(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    quote(mut out, s)
+    out.to_str() ?? "\"\""
+}
+
+/// An address and port as they are written: 127.0.0.1:7668.
+pub fn address(s: str) -> Option<Address> {
+    let .Some((ip, port)) = split(s, ":") else { return .None }
+    let .Some(p) = number(port) else { return .None }
+    let parts = ip.split(".")
+    if p > 65535 || parts.len() != 4 { return .None }
+    let all: u32 = 0
+    for i in 0..4u64 {
+        let .Some(n) = number(parts[i]) else { return .None }
+        if n > 255 { return .None }
+        all = all | (n.to_u32() << (i.to_u32() * 8))
+    }
+    .Some(Address { port: ((p / 256) | ((p % 256) * 256)).to_u16(), ip: all })
+}

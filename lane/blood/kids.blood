@@ -1,0 +1,121 @@
+/// The programs a server runs, each over one socket. `J` says what a program is for.
+namespace lane
+
+pub struct Kid<J> {
+    number: u64
+    job: J
+    pid: i32
+    end: i32 // tells when it has ended
+    fd: i32 // our end of the line to it
+    got: std.bytes.Bytes
+    out: std.bytes.Bytes
+    until: i64 = NEVER // how long it may take
+    began: i64 = 0
+    stays: bool = false // it stays open, and speaks in lines
+    leaving: bool = false // told to end: only its end is waited for
+}
+
+pub struct Kids<J> { ep: i32, env: Vec<str>, count: u64 = 0, all: Vec<Kid<J>> = [], room: Vec<u8> = new_room() }
+
+/// What a program of ours just did.
+pub enum Did {
+    Nothing
+    Spoke // something new stands in its `got`
+    Closed // it has nothing more to say
+    Ended { ok: bool }
+}
+
+/// Starts a program; its number, or 0 when it did not start.
+pub fn Kids.run<J>(mut k: Kids<J>, words: Vec<str>, move job: J, stays: bool, quiet: bool, now: i64, limit: i64) -> u64 needs { C } {
+    let ends = Pair {}
+    if C.pair(1, 0x80001, 0, mut ends) != 0 { return 0 }
+    let pid = Int {}
+    let ok = start(words, k.env, ends.b, stays, quiet, mut pid)
+    C.close(ends.b)
+    if !ok { C.close(ends.a); return 0 }
+    k.count += 1
+    let end = C.pidfd(pid.v, 0)
+    C.watch(k.ep, 1, end, Event { what: IN, fd: end })
+    C.watch(k.ep, 1, ends.a, Event { what: IN, fd: ends.a })
+    k.all.push(Kid {
+        number: k.count, job, pid: pid.v, end, fd: ends.a, got: std.bytes.Bytes.new(), out: std.bytes.Bytes.new()
+        until: if limit == NEVER { NEVER } else { now + limit }, began: now, stays
+    })
+    k.count
+}
+
+/// Sends a program a line. False when it has gone.
+pub fn Kids.tell<J>(mut k: Kids<J>, number: u64, line: str) -> bool needs { C } {
+    if number == 0 { return false }
+    for one in mut k.all { if one.number == number { one.out.push_str(line); return one.flush(k.ep) } }
+    false
+}
+
+/// Closes its input, so that it ends in its own time.
+pub fn Kids.leave<J>(mut k: Kids<J>, number: u64, now: i64) needs { C } {
+    if number == 0 { return }
+    for one in mut k.all { if one.number == number { one.leaving = true; one.until = now + 10 * SECOND; C.shutdown(one.fd, 1); () } }
+}
+
+pub fn Kids.stop<J>(k: Kids<J>, number: u64) needs { C } {
+    for one in k.all { if one.number == number { C.kill(one.pid, 9); () } }
+}
+
+/// Which program `fd` belongs to.
+pub fn Kids.find<J>(k: Kids<J>, fd: i32) -> Option<u64> {
+    for i in 0..k.all.len() { if k.all[i].fd == fd || k.all[i].end == fd { return .Some(i) } }
+    .None
+}
+
+/// Something happens at `fd` of program `i`. One that has ended is still there: `take` it.
+pub fn Kids.on<J>(mut k: Kids<J>, i: u64, fd: i32, what: u32) -> Did needs { C } {
+    let ends = fd == k.all[i].end
+    if (what & OUT) != 0 && !ends { k.all[i].flush(k.ep); () }
+    let before = k.all[i].got.len()
+    let open = k.all[i].hear(mut k.room)
+    if ends {
+        let status = Int {}
+        if C.waitpid(k.all[i].pid, mut status, 1) != 0 { return .Ended { ok: status.v == 0 } }
+    } else if !open {
+        // A program of ours that stays open is over then, whether it has ended or not.
+        C.watch(k.ep, 2, fd, Event {})
+        if k.all[i].stays { C.kill(k.all[i].pid, 15); () }
+        return .Closed
+    }
+    if k.all[i].got.len() > before { .Spoke } else { .Nothing }
+}
+
+pub fn Kids.take<J>(mut k: Kids<J>, i: u64) -> Option<Kid<J>> needs { C } {
+    C.close(k.all[i].fd)
+    C.close(k.all[i].end)
+    try { .Some(k.all.swap_remove(i)?) } catch { _ => .None }
+}
+
+/// Ends what takes too long. Gives when to look again.
+pub fn Kids.tend<J>(k: Kids<J>, now: i64) -> i64 needs { C } {
+    let next = NEVER
+    for one in k.all { if one.until <= now { C.kill(one.pid, 9); () } else { next = std.num.min(next, one.until) } }
+    next
+}
+
+/// Sends it its lines. False when it doesn't listen any more.
+fn Kid.flush<J>(mut k: Kid<J>, ep: i32) -> bool needs { C } {
+    while !k.out.is_empty() {
+        let n = push(k.fd, k.out)
+        if n < 0 { return false }
+        if n == 0 { break }
+        consume(mut k.out, n.to_u64())
+    }
+    C.watch(ep, 3, k.fd, Event { what: if k.out.is_empty() { IN } else { IN | OUT }, fd: k.fd })
+    true
+}
+
+/// Takes everything it has said so far. False when it has closed its side.
+fn Kid.hear<J>(mut k: Kid<J>, mut room: Vec<u8>) -> bool needs { C } {
+    let more = true
+    while more {
+        if !pull(k.fd, mut room, mut k.got, mut more) { return false }
+        if k.leaving { k.got.clear() }
+    }
+    true
+}

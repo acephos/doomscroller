@@ -1,0 +1,66 @@
+namespace remote
+
+fn base(id: str, t: u64, liked: bool, more: str, top: str) -> str {
+    "{\"open\":true,\"source\":\"x\",\"auto\":true,\"muted\":false,\"volume\":50,\"speed\":3,\"video\":true,\"time\":$t,\"length\":30,\"note\":\"\",\"accounts\":[{\"source\":\"x\",\"dir\":\"browser\",\"name\":\"@alice\",\"on\":true}],\"post\":{\"id\":\"$id\",\"author\":\"Bob\",\"handle\":\"bob\",\"text\":\"${"a".repeat(500)}\",\"likes\":10,\"replies\":2,\"media\":1,\"liked\":$liked$more}$top}"
+}
+
+test "a phone hears only what changed" {
+    let t = Told.new()
+    let first = t.news(base("p1", 1, false, "", ""))
+    assert first.starts_with("{\"a\":[[0,\"browser\",\"@alice\",1]],\"d\":30,\"f\":133,\"n\":\"\",\"o\":0,\"p\":{\"a\":\"Bob\",\"h\":\"bob\",\"i\":\"p1\",\"l\":10,\"m\":1,\"r\":2,\"x\":\"aaa")
+    assert first.ends_with("\"q\":\"\",\"s\":3,\"t\":1,\"v\":50,\"w\":0,\"z\":0}")
+    assert t.news(base("p1", 1, false, "", "")) == ""
+    assert t.news(base("p1", 2, false, "", "")) == "{\"t\":2}"
+    assert t.news(base("p1", 2, true, "", "")) == "{\"p\":{\"f\":1}}"
+    t.news(base("p2", 0, false, "", ""))
+    assert t.news(base("p1", 0, true, "", "")) == "{\"p\":{\"f\":1,\"i\":\"p1\"}}"
+    let sent = base("p1", 0, true, ",\"chat\":\"e/t\"", ",\"ordered\":[\"a-1\",true,\"e/t\"]")
+    assert t.news(sent) == "{\"p\":{\"c\":\"e/t\"},\"u\":[\"a-1\",true,\"e/t\"]}"
+    assert t.news(sent) == ""
+    assert t.news("{\"open\":true,\"source\":\"x\",\"auto\":true,\"volume\":50,\"speed\":3,\"video\":true,\"length\":30,\"accounts\":[{\"source\":\"x\",\"dir\":\"browser\",\"name\":\"@alice\",\"on\":true}],\"post\":null}") == "{\"p\":null}"
+}
+
+test "the posts next to it come once" {
+    let t = Told.new()
+    t.near = true
+    t.phone = "ab"
+    let one = "{\"id\":\"n1\",\"author\":\"N\",\"liked\":true}"
+    let first = t.news(base("p1", 1, false, "", ",\"marks\":{\"ab\":4,\"cd\":9},\"near\":{\"before\":[],\"after\":[$one],\"other\":null}"))
+    assert first.contains("\"c\":[{\"a\":\"N\",\"f\":1,\"i\":\"n1\"}],\"d\":30,\"e\":4,")
+    assert first.contains("\"k\":{\"b\":[],\"n\":[\"n1\"],\"o\":null}")
+    assert t.news(base("n1", 1, false, "", ",\"marks\":{\"ab\":5},\"near\":{\"before\":[{\"id\":\"p1\"}],\"after\":[]}")) == "{\"e\":5,\"k\":{\"b\":[\"p1\"],\"n\":[],\"o\":null},\"p\":{\"f\":0,\"i\":\"n1\"}}"
+}
+
+test "no more than so many posts are remembered" {
+    let t = Told.new()
+    for i in 0..60u64 { t.news(base("p$i", 1, false, "", "")); () }
+    assert t.seen.len() == CARDS
+    assert t.news(base("p1", 1, false, "", "")).contains("\"a\":\"Bob\"")
+    assert !t.news(base("p59", 1, false, "", "")).contains("\"a\":\"Bob\"")
+}
+
+test "nonsense says nothing" {
+    let t = Told.new()
+    for no in ["", "{", "}", "[]", "no", "null"] { assert t.news(no) == "" }
+    assert !t.init
+}
+
+const MODELS: str = "{\"instanceId\":\"h\",\"displayName\":\"H \\\"1\\\"\",\"enabled\":true,\"installed\":true,\"status\":\"ready\",\"models\":[{\"slug\":\"old\",\"isLegacy\":true},{\"slug\":\"m\",\"name\":\"M\",\"capabilities\":{\"optionDescriptors\":[{\"id\":\"other\",\"type\":\"select\"},{\"id\":\"effort\",\"type\":\"select\",\"currentValue\":\"low\",\"promptInjectedValues\":[\"ultra\"],\"options\":[{\"id\":\"low\",\"label\":\"Low\"},{\"id\":\"ultra\",\"isDefault\":true},{\"id\":\"max\"}]}]}},{\"slug\":\"plain\",\"capabilities\":{}}]}"
+
+test "the menu has what T3 offers" {
+    let .Some(h) = harness(MODELS) else { assert false; return }
+    assert h.row.to_str()? == "[\"h\",\"H \\\"1\\\"\",[[\"m\",\"M\",\"low\",[[\"low\",\"Low\"],[\"max\",\"max\"]]],[\"plain\",\"plain\",\"\",[]]]]"
+    assert h.picks == ["[\"h\",\"m\",\"low\"]", "[\"h\",\"m\",\"max\"]", "[\"h\",\"plain\",\"\"]"]
+    assert h.first == "[\"h\",\"m\",\"low\"]"
+    let some: str = MODELS
+    assert harness(some.replace("\"default\"", "")).is_some()
+    for no in [some.replace("\"enabled\":true", "\"enabled\":false"), some.replace("ready", "error"), some.replace("\"instanceId\"", "\"x\""), "{}", ""] { assert harness(no).is_none() }
+}
+
+test "marks and what is worth waking for" {
+    assert mark_of("mark:ab:12") == .Some(("ab", "12"))
+    assert mark_of("mark:ab").is_none()
+    assert mark_of("next").is_none()
+    for yes in ["open", "names", "signout:x:browser", "link:3:https://x.com/a"] { assert wakes(yes) }
+    for no in ["opens", "next", "status", "use:x:browser"] { assert !wakes(no) }
+}

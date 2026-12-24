@@ -1,0 +1,115 @@
+/// The harnesses and models a post can go to, from the files T3 Code keeps for its own menu. `harnesses` in
+/// `src/share.rs` reads the same ones for the window, which refuses what isn't among them.
+namespace remote
+
+/// What a post goes to until the owner picks something else.
+const USUAL: str = "[\"antigravity\",\"gemini-helium\",\"high\"]"
+
+/// One harness as the phone hears of it, `[id,name,[models]]`, with all it can be asked for, as `[harness,model,effort]`.
+struct Harness { row: std.bytes.Bytes, picks: Vec<str>, first: str }
+
+/// A text of `b` as it stands, "" when it is empty or isn't there.
+fn text(b: [u8], name: str) -> str { let v = lane.field(b, name); if lane.says(v) { plain(v) } else { "" } }
+fn kept_word(b: [u8], name: str) -> str { let v = lane.field(b, name); if lane.is_text(v) { plain(v) } else { "\"\"" } }
+
+/// `[a,b,c]`, or `[a,b]` without c.
+@inline(never) fn list_of(a: str, b: str, c: str) -> str {
+    let out = std.bytes.Bytes.new()
+    lane.add(mut out, "[", a, ",")
+    lane.add(mut out, b, if c.is_empty() { "" } else { "," }, c)
+    out.push_byte(']')
+    out.to_str() ?? ""
+}
+
+fn holds(list: [u8], one: [u8]) -> bool {
+    let from: u64 = 0
+    while lane.next_entry(list, mut from) is .Some(e) { if list[e.v0..e.v1] == one { return true } }
+    false
+}
+
+/// The option of a model that says how hard it thinks, or nothing.
+fn effort_of(model: [u8]) -> [u8] from { model } {
+    let all = lane.field(lane.field(model, "capabilities"), "optionDescriptors")
+    let from: u64 = 0
+    while lane.next_entry(all, mut from) is .Some(e) {
+        let o = all[e.v0..e.v1]
+        let id = lane.inside(lane.field(o, "id"))
+        if lane.inside(lane.field(o, "type")) == b"select" && (id == b"effort" || id == b"reasoningEffort" || id == b"thought_level") { return all[e.v0..e.v1] }
+    }
+    model[0..0]
+}
+
+fn harness(b: [u8]) -> Option<Harness> {
+    let status = lane.inside(lane.field(b, "status"))
+    if !lane.is_true(lane.field(b, "enabled")) || !lane.is_true(lane.field(b, "installed")) || (status != b"ready" && status != b"warning") { return .None }
+    let (id, name) = (text(b, "instanceId"), text(b, "displayName"))
+    if id.is_empty() || name.is_empty() { return .None }
+    let h = Harness { row: std.bytes.Bytes.new(), picks: [], first: "" }
+    lane.add(mut h.row, "[", id, ",")
+    lane.add(mut h.row, name, ",[", "")
+    let models = lane.field(b, "models")
+    let from: u64 = 0
+    while lane.next_entry(models, mut from) is .Some(e) { h.model(id, models[e.v0..e.v1]) }
+    if h.first.is_empty() { return .None }
+    lane.add(mut h.row, "]]", "", "")
+    .Some(h)
+}
+
+fn Harness.model(mut h: Harness, harness: str, m: [u8]) {
+    let slug = text(m, "slug")
+    if lane.is_true(lane.field(m, "isLegacy")) || slug.is_empty() { return }
+    let title = text(m, "name")
+    let ask = effort_of(m)
+    // Values T3 writes into the message itself aren't options of the model.
+    let written = lane.field(ask, "promptInjectedValues")
+    let options = lane.field(ask, "options")
+    let now = text(ask, "currentValue")
+    let (usual, first, there) = ("", "", false)
+    let efforts = std.bytes.Bytes.new()
+    let k: u64 = 0
+    while lane.next_entry(options, mut k) is .Some(o) {
+        let one = options[o.v0..o.v1]
+        let value = text(one, "id")
+        if value.is_empty() || holds(written, lane.field(one, "id")) { continue }
+        if usual.is_empty() && lane.is_true(lane.field(one, "isDefault")) { usual = value.clone() }
+        if value == now { there = true }
+        let label = text(one, "label")
+        lane.add(mut efforts, if first.is_empty() { "" } else { "," }, list_of(value, if label.is_empty() { value } else { label }, ""), "")
+        h.picks.push(list_of(harness, slug, value))
+        if first.is_empty() { first = value }
+    }
+    if first.is_empty() { usual = "\"\""; h.picks.push(list_of(harness, slug, usual)) }
+    else if usual.is_empty() { usual = if there { now } else { first } }
+    lane.add(mut h.row, if h.first.is_empty() { "[" } else { ",[" }, slug, ",")
+    lane.add(mut h.row, if title.is_empty() { slug } else { title }, ",", usual)
+    lane.add(mut h.row, ",[", efforts, "]]")
+    if h.first.is_empty() { h.first = list_of(harness, slug, usual) }
+}
+
+/// The phone's menu, as one line: `h` the harnesses, `u` what is picked now.
+fn menu(t3: str, data: str) -> str needs { lane.C } {
+    let files: Vec<str> = []
+    for n in lane.names_in("$t3/caches") {
+        if !n.ends_with(".json") { continue }
+        let i = files.len()
+        while i > 0 && files[i - 1] > n { i -= 1 }
+        files.insert(i, n.clone()) catch { _ => return "" }
+    }
+    let kept = lane.slurp("$data/t3.json") ?? ""
+    let k = lane.whole(kept)
+    let last = if k.len() > 0 { list_of(kept_word(k, "harness"), kept_word(k, "model"), kept_word(k, "effort")) } else { USUAL }
+    let (has_last, has_usual, first) = (false, false, "")
+    let out = std.bytes.Bytes.new()
+    for n in files {
+        let file = lane.slurp("$t3/caches/$n") ?? ""
+        let .Some(h) = harness(lane.whole(file)) else { continue }
+        has_last = has_last || h.picks.contains(last)
+        has_usual = has_usual || h.picks.contains(USUAL)
+        lane.add(mut out, if first.is_empty() { "{\"m\":{\"h\":[" } else { "," }, h.row, "")
+        if first.is_empty() { first = h.first.clone() }
+    }
+    let pick: str = if has_last { last.clone() } else if has_usual || first.is_empty() { USUAL.clone() } else { first.clone() }
+    lane.add(mut out, if first.is_empty() { "{\"m\":{\"h\":[" } else { "" }, "],\"u\":", pick)
+    lane.add(mut out, "}}", "", "")
+    out.to_str() ?? ""
+}

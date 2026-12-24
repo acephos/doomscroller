@@ -1,0 +1,68 @@
+/// The remote for a browser without the app: `GET /`.
+namespace remote
+
+const PAGE: str = r##"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#000">
+<title>Doom remote</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none }
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; gap: 10px; background: #000; color: #f2f2f2;
+    font: 600 17px/1.2 system-ui, sans-serif; padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); overscroll-behavior: none }
+  div { display: flex; gap: 10px }
+  button { flex: 1; min-height: 58px; border: 0; border-radius: 16px; background: #1c1c1e; color: inherit; font: inherit; touch-action: manipulation }
+  button:active { background: #3a3a3c }
+  button.on { background: #f2f2f2; color: #000 }
+  #pad { flex: 1; align-items: center; justify-content: center; text-align: center; border-radius: 24px; background: #111113; color: #8e8e93; touch-action: none; padding: 24px }
+  #pad:active { background: #18181b }
+</style>
+<div><button data-do="x">X</button><button data-do="ig">Instagram</button></div>
+<div id="pad">Swipe to scroll, tap to pause</div>
+<div><button data-do="prev">Back</button><button data-do="next">Next</button></div>
+<div><button data-do="slower">Slower</button><button data-do="auto">Auto</button><button data-do="faster">Faster</button></div>
+<div><button data-do="quieter">Quieter</button><button data-do="louder">Louder</button></div>
+<div><button data-do="mute">Sound</button><button data-do="refresh">Refresh</button><button data-do="quit">Close</button></div>
+<script>
+  const pad = document.getElementById('pad')
+  const button = name => document.querySelector(`[data-do="${name}"]`)
+  let state = {}
+  async function act(name) {
+    try { show(await (await fetch('/do/' + name, { method: 'POST', headers: { 'X-Doom': '1' } })).json()) }
+    catch { pad.textContent = 'Can’t reach the Mac mini. Is Tailscale on?' }
+  }
+  function show(s) {
+    state = s
+    button('x').classList.toggle('on', s.source === 'x')
+    button('ig').classList.toggle('on', s.source === 'ig')
+    button('auto').classList.toggle('on', !!s.auto)
+    button('mute').classList.toggle('on', s.open && !s.muted)
+    pad.textContent = !s.open ? 'Tap to open' : s.paused ? 'Paused, tap to play' : 'Swipe to scroll, tap to pause'
+  }
+  document.addEventListener('click', e => e.target.dataset.do && act(e.target.dataset.do))
+  let last = 0, start = 0, moved = 0, owed = 0, busy = false
+  async function flush() {
+    if (busy || !owed) return
+    busy = true
+    const dy = Math.round(owed); owed = 0
+    await act('by-' + dy)
+    busy = false; flush()
+  }
+  pad.onpointerdown = e => { pad.setPointerCapture(e.pointerId); start = last = e.clientY; moved = 0 }
+  pad.onpointermove = e => {
+    if (!pad.hasPointerCapture(e.pointerId)) return
+    moved = Math.max(moved, Math.abs(e.clientY - start))
+    // Reels move a page at a time, so only X follows the finger.
+    if (state.source === 'x' && moved > 8) { owed += (last - e.clientY) * 3; flush() }
+    last = e.clientY
+  }
+  pad.onpointerup = e => {
+    if (moved < 8) return act(state.open ? 'pause' : 'open')
+    if (state.source === 'ig') act(e.clientY < start ? 'next' : 'prev')
+  }
+  const poll = () => document.hidden || act('status')
+  poll(); setInterval(poll, 3000); document.onvisibilitychange = poll
+</script>
+</html>
+"##

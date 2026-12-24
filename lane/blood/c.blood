@@ -1,0 +1,206 @@
+/// What apportd-server and doom-remote are both made of: the few calls into the C library they make (this file), text
+/// (text.blood), JSON read where it lies (json.blood), the computer's side of the line to a phone (lane.blood), the
+/// connections of a port (port.blood) and the programs a server runs (kids.blood).
+///
+/// One loop does everything in such a server, and nothing in it waits.
+namespace lane
+
+@repr(C) @derive(Copy) pub struct Int { v: i32 = 0 }
+@repr(C) @derive(Copy) pub struct Time { s: i64 = 0, ns: i64 = 0 }
+@repr(C) @derive(Copy) pub struct Pair { a: i32 = -1, b: i32 = -1 }
+@repr(C) @derive(Copy) pub struct Stat { w: [i64; 18] }
+@repr(C) @derive(Copy) pub struct Actions { w: [u64; 12] }
+/// An IPv4 address and port, both the way they travel.
+@repr(C) @derive(Copy, Eq) pub struct Address { family: u16 = 2, port: u16 = 0, ip: u32 = 0, rest: u64 = 0 }
+@repr(C) @derive(Copy) pub struct Event { what: u32 = 0, fd: i32 = 0, more: u32 = 0 }
+@repr(C) @derive(Copy) pub struct Events { at: [Event; 64] }
+
+pub shareable extern service C {
+    fn open(@ptr path: [u8], flags: i32, mode: u32) -> i32 = "open"
+    fn close(fd: i32) -> i32 = "close"
+    fn read(fd: i32, mut buf: [u8]) -> i64 = "read"
+    fn write(fd: i32, buf: [u8]) -> i64 = "write"
+    fn seek(fd: i32, to: i64, from: i32) -> i64 = "lseek"
+    fn stat(@ptr path: [u8], mut out: Stat) -> i32 = "stat"
+    fn rename(@ptr from: [u8], @ptr to: [u8]) -> i32 = "rename"
+    fn realpath(@ptr path: [u8], @ptr mut out: [u8]) -> u64 = "realpath"
+    fn uid() -> u32 = "getuid"
+    fn me() -> i32 = "getpid"
+    fn keep(what: i32) -> i32 = "mlockall"
+    fn clock(id: i32, mut out: Time) -> i32 = "clock_gettime"
+
+    fn list(fd: i32, mut buf: [u8]) -> i64 = "getdents64"
+    fn ear(flags: i32) -> i32 = "inotify_init1"
+    fn listen_at(ear: i32, @ptr path: [u8], what: u32) -> i32 = "inotify_add_watch"
+
+    fn socket(family: i32, kind: i32, protocol: i32) -> i32 = "socket"
+    fn pair(family: i32, kind: i32, protocol: i32, mut fds: Pair) -> i32 = "socketpair"
+    fn set(fd: i32, level: i32, name: i32, value: Int, len: u32) -> i32 = "setsockopt"
+    fn get(fd: i32, level: i32, name: i32, mut value: Int, mut len: Int) -> i32 = "getsockopt"
+    fn bind(fd: i32, at: Address, len: u32) -> i32 = "bind"
+    fn listen(fd: i32, most: i32) -> i32 = "listen"
+    fn accept(fd: i32, mut from: Address, mut len: Int, flags: i32) -> i32 = "accept4"
+    fn connect(fd: i32, to: Address, len: u32) -> i32 = "connect"
+    fn connect_path(fd: i32, @ptr to: [u8], len: u32) -> i32 = "connect"
+    fn send(fd: i32, buf: [u8], flags: i32) -> i64 fails { std.os.Errno } = "send"
+    fn recv(fd: i32, mut buf: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv"
+    fn send_to(fd: i32, buf: [u8], flags: i32, to: Address, len: u32) -> i64 = "sendto"
+    fn recv_from(fd: i32, mut buf: [u8], flags: i32, mut from: Address, mut len: Int) -> i64 = "recvfrom"
+    fn shutdown(fd: i32, how: i32) -> i32 = "shutdown"
+
+    fn epoll(flags: i32) -> i32 = "epoll_create1"
+    fn watch(ep: i32, op: i32, fd: i32, event: Event) -> i32 = "epoll_ctl"
+    fn wait(ep: i32, mut on: Events, most: i32, ms: i32) -> i32 = "epoll_wait"
+
+    fn pidfd(pid: i32, flags: u32) -> i32 = "pidfd_open"
+    fn waitpid(pid: i32, mut status: Int, options: i32) -> i32 = "waitpid"
+    fn kill(pid: i32, signal: i32) -> i32 = "kill"
+    fn actions(mut a: Actions) -> i32 = "posix_spawn_file_actions_init"
+    fn action_dup(mut a: Actions, from: i32, to: i32) -> i32 = "posix_spawn_file_actions_adddup2"
+    fn action_open(mut a: Actions, fd: i32, @ptr path: [u8], flags: i32, mode: u32) -> i32 = "posix_spawn_file_actions_addopen"
+    fn actions_end(mut a: Actions) -> i32 = "posix_spawn_file_actions_destroy"
+    fn spawn(mut pid: Int, @ptr path: [u8], a: Actions, attributes: u64, @ptr argv: [u64], @ptr envp: [u64]) -> i32 = "posix_spawnp"
+}
+
+pub const READ: i32 = 0x80000 // O_RDONLY | O_CLOEXEC
+pub const QUIETLY: i32 = 0x4000 // MSG_NOSIGNAL: a broken line is no reason to die
+pub const AT_ONCE: i32 = 0x40 // MSG_DONTWAIT
+pub const APART: i32 = 0x80800 // SOCK_CLOEXEC | SOCK_NONBLOCK
+pub const IN: u32 = 1
+pub const OUT: u32 = 4
+pub const GONE: u32 = 0x18 // EPOLLERR | EPOLLHUP
+pub const MS: i64 = 1000 // times are in microseconds
+pub const SECOND: i64 = 1000000
+pub const NEVER: i64 = 9000000000000000000
+
+/// `s` the way C wants its text: closed by a zero.
+pub fn z(s: str) -> str { "$s\0" }
+
+/// On the clock that only moves forward.
+pub fn us() -> i64 needs { C } {
+    let t = Time {}
+    C.clock(1, mut t)
+    t.s * SECOND + t.ns / 1000
+}
+
+/// Seconds since 1970.
+pub fn unix() -> u64 needs { C } {
+    let t = Time {}
+    C.clock(0, mut t)
+    t.s.to_u64()
+}
+
+pub fn log(line: str) needs { C } { C.write(2, "$line\n"); () }
+
+pub fn yes(fd: i32, level: i32, name: i32) needs { C } { C.set(fd, level, name, Int { v: 1 }, 4); () }
+
+/// Everything in a small file.
+pub fn slurp(path: str) -> Option<str> needs { C } {
+    let fd = C.open(z(path), READ, 0)
+    if fd < 0 { return .None }
+    let all = std.bytes.Bytes.new()
+    let buf: [u8; 4096] = [0; 4096]
+    let n = C.read(fd, mut buf)
+    while n > 0 && all.len() < 4000000 {
+        all.push_bytes(buf[0..n.to_u64()])
+        n = C.read(fd, mut buf)
+    }
+    C.close(fd)
+    if n < 0 { return .None }
+    try { .Some(all.to_str()?) } catch { std.Malformed { .. } => .None }
+}
+
+/// Puts a new file in the place of the one at `path`, whole or not at all.
+pub fn replace(path: str, words: str) needs { C } {
+    let beside = "$path.tmp"
+    let fd = C.open(z(beside), 0x80241, 0x1A4) // O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644
+    if fd < 0 { return }
+    let b: [u8] = words
+    let at: u64 = 0
+    while at < b.len() {
+        let n = C.write(fd, b[at..b.len()])
+        if n <= 0 { C.close(fd); return }
+        at += n.to_u64()
+    }
+    C.close(fd)
+    C.rename(z(beside), z(path))
+    ()
+}
+
+/// Where the links at `path` lead in the end, "" when nothing is there.
+pub fn real(path: str) -> str needs { C } {
+    let buf: [u8; 4096] = [0; 4096]
+    if C.realpath(z(path), mut buf) == 0 { return "" }
+    let n: u64 = 0
+    while buf[n] != 0 { n += 1 }
+    std.text.from_utf8_slice(buf[0..n]) ?? ""
+}
+
+/// The names in a folder, in no order.
+pub fn names_in(folder: str) -> Vec<str> needs { C } {
+    let out: Vec<str> = []
+    let fd = C.open(z(folder), READ, 0)
+    if fd < 0 { return out }
+    let buf: [u8; 32768] = [0; 32768]
+    let n = C.list(fd, mut buf)
+    while n > 0 {
+        for name in names(buf[0..n.to_u64()]) { out.push(name.clone()) }
+        n = C.list(fd, mut buf)
+    }
+    C.close(fd)
+    out
+}
+
+/// The names in what getdents64 wrote.
+fn names(b: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at + 19 < b.len() {
+        let size = b[at + 16].to_u64() + b[at + 17].to_u64() * 256
+        if size < 20 || at + size > b.len() { break }
+        let end = std.bytes.find_byte(b, at + 19, at + size, 0)
+        out.push(std.text.from_utf8_slice(b[at + 19..end]) ?? "")
+        at += size
+    }
+    out
+}
+
+/// Opens a line to a program on this computer that listens at `path`; -1 when it doesn't.
+pub fn reach(path: str) -> i32 needs { C } {
+    if path.len() > 100 { return -1 }
+    let to: [u8; 110] = [0; 110]
+    to[0] = 1 // AF_UNIX
+    let b: [u8] = path
+    for i in 0..b.len() { to[i + 2] = b[i] }
+    let fd = C.socket(1, APART | 1, 0)
+    if C.connect_path(fd, to, 110) != 0 { C.close(fd); return -1 }
+    fd
+}
+
+/// Keeps what this program is made of in memory, as far as it is used: a tap after a quiet night must not wait for the
+/// disk (MCL_CURRENT | MCL_ONFAULT). Only before anything else: with the 16 GB of addresses that Blood sets aside for
+/// its first `Arena`, a program is over what may be locked. What it takes later, `MemorySwapMax=0` of its service keeps.
+pub fn stay_in_memory() needs { C } { C.keep(5); () }
+
+/// Starts a program that reads from us and writes to us through one socket, or only writes. `quiet` drops what it says
+/// on its error line.
+pub fn start(words: Vec<str>, env: Vec<str>, end: i32, reads: bool, quiet: bool, mut pid: Int) -> bool needs { C } {
+    let a = Actions { w: [0; 12] }
+    C.actions(mut a)
+    if reads { C.action_dup(mut a, end, 0) } else { C.action_open(mut a, 0, "/dev/null\0", 0, 0) }
+    C.action_dup(mut a, end, 1)
+    if quiet { C.action_open(mut a, 2, "/dev/null\0", 1, 0); () }
+    let ok = provide { std.mem.Arena } {
+        try {
+            let argv: Vec<u64> = []
+            let envp: Vec<u64> = []
+            for w in words { argv.push(std.ffi.CStr.from_str(w)?.as_ptr()) }
+            for e in env { envp.push(std.ffi.CStr.from_str(e)?.as_ptr()) }
+            argv.push(0)
+            envp.push(0)
+            C.spawn(mut pid, z(words[0]), a, 0, argv, envp) == 0
+        } catch { std.Malformed { .. } => false }
+    }
+    C.actions_end(mut a)
+    ok
+}

@@ -1,0 +1,97 @@
+/// The computer's side of the line to a phone, made for a Wi-Fi link that loses packets. What it says and why is
+/// written down in `lane/src/lib.rs`, whose client is the other end, in the phone apps.
+///
+/// Every message goes over TCP. Small ones also go as a datagram, and again until the phone says it has them.
+/// They carry a number: the first copy to arrive counts, each happens once and in order.
+/// On TCP: `lane SESSION.CONNECTION` from the phone, then lines as `#NUMBER message`. A datagram is
+/// `SESSION.CONNECTION HEARD` (the highest number got from the other side), then lines; with none it is an answer,
+/// or a question when it ends with `?`.
+namespace lane
+
+pub const ROOM: u64 = 1150 // what fits in one datagram through Tailscale
+pub const MOST: u64 = 4 // how many go out at once
+pub const KEPT: u64 = 256 // lines kept until the phone has them
+pub const AGAIN: i64 = 40000 // when a line goes out again: at home the phone has said by then that it has it
+pub const SLOWEST: i64 = 250000
+pub const AWAY: i64 = 7000000 // an app in front asks for a sign of life every 2 s; one that stopped has left the screen
+pub const OLD: i64 = 3000000 // a line this old is left to TCP
+
+pub struct Said { n: u64, at: i64, words: str }
+
+pub struct Lane {
+    head: str = "" // SESSION.CONNECTION, once the phone has named it
+    begun: bool = false // whether a numbered line came over TCP yet
+    done: u64 = 0 // the last message that happened
+    peer: Address = Address {}
+    last: u64 = 0 // the last number we gave
+    said: Vec<Said> = []
+    wait: i64 = AGAIN
+    at: i64 = 0 // when to send again, 0 when nothing waits
+    seen: i64 = 0 // when its last datagram came
+}
+
+/// `#12 next` as 12 and where "next" begins.
+pub fn numbered(line: [u8]) -> Option<(u64, u64)> {
+    if line.len() < 3 || line[0] != '#' { return .None }
+    let i: u64 = 1
+    let n: u64 = 0
+    while i < line.len() && digit(line[i]) && i < 20 { n = n * 10 + (line[i] - '0').to_u64(); i += 1 }
+    if i == 1 || i >= line.len() || line[i] != ' ' { return .None }
+    .Some((n, i + 1))
+}
+
+/// SESSION, from SESSION.CONNECTION.
+pub fn session(head: str) -> str { if split(head, ".") is .Some((name, _)) { name.clone() } else { "" } }
+
+/// Whether a line can go as a datagram.
+pub fn fits(line: str) -> bool { line.len() + 80 <= ROOM }
+
+/// Numbers a line, and keeps it if it can go as a datagram.
+pub fn Lane.add(mut l: Lane, line: str, now: i64) -> u64 {
+    l.last += 1
+    if !fits(line) { return l.last }
+    l.said.push(Said { n: l.last, at: now, words: line.clone() })
+    if l.said.len() > KEPT { try { l.said.remove(0)?; () } catch { _ => () } }
+    l.wait = AGAIN
+    l.at = now + AGAIN
+    l.last
+}
+
+/// Whether somebody looks at the phone's app, as far as can be told. One that has never sent a datagram may be on a
+/// network without them.
+pub fn Lane.looked_at(l: Lane, now: i64) -> bool { l.peer.port == 0 || now - l.seen < AWAY }
+
+pub fn Lane.heard(mut l: Lane, upto: u64) { l.said.retain { s => s.n > upto } }
+
+/// The lines the phone may not have, oldest first. Where a number is missing, only TCP brings that one; the phone takes
+/// the ones behind it once it has it.
+pub fn Lane.datagrams(l: Lane) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    for s in l.said {
+        if now.is_empty() || now.len() + s.words.len() + 24 > ROOM {
+            if !now.is_empty() { out.push(now.clone()) }
+            now = ""
+            if out.len() == MOST { break }
+            now = "${l.head} ${l.done}\n"
+        }
+        now.push("#${s.n} ${s.words}\n")
+    }
+    if !now.is_empty() { out.push(now) }
+    out
+}
+
+/// Whether it is time to send again. The waits grow, so a dead link isn't flooded.
+pub fn Lane.due(mut l: Lane, now: i64) -> bool {
+    if l.at == 0 || now < l.at { return false }
+    if l.said.is_empty() || now - l.said[l.said.len() - 1].at >= OLD { l.at = 0; return false }
+    l.wait = std.num.min(l.wait * 2, SLOWEST)
+    l.at = now + l.wait
+    true
+}
+
+pub fn Lane.send(l: Lane, udp: i32, only_heard: bool) needs { C } {
+    if udp < 0 || l.head.is_empty() || l.peer.port == 0 { return }
+    if only_heard { C.send_to(udp, "${l.head} ${l.done}\n", QUIETLY, l.peer, 16); return }
+    for d in l.datagrams() { C.send_to(udp, d, QUIETLY, l.peer, 16); () }
+}

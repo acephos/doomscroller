@@ -1,0 +1,5 @@
+Package {
+    name: "remote"
+    entry: "remote.main"
+    deps: [Dep { name: "lane", source: .Path { path: "../l" }, allow_ffi: true }]
+}

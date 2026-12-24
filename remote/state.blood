@@ -1,0 +1,331 @@
+/// What a phone is told of the window's state: only what changed, under short names. `Heard::apply` in
+/// `phone/src/net.rs` makes the whole state of it again.
+///
+/// The window writes its state as one line of JSON. What goes on to a phone goes as it stands there.
+namespace remote
+
+const CARDS: u64 = 24 // posts a phone keeps the contents of, so they are sent once
+
+@derive(Copy) struct Span { from: u64 = 0, to: u64 = 0 }
+
+/// Where the fields of the state stand that a phone hears of.
+struct Found {
+    flags: u64 = 0
+    volume: Span = Span {}
+    speed: Span = Span {}
+    viewing: Span = Span {}
+    depth: Span = Span {}
+    time: Span = Span {}
+    length: Span = Span {}
+    note: Span = Span {}
+    heard: Span = Span {}
+    wants: Span = Span {}
+    ordered: Span = Span {}
+    accounts: Span = Span {}
+    post: Span = Span {}
+    near: Span = Span {}
+    marks: Span = Span {}
+}
+
+/// The same for a post.
+struct Post {
+    marks: u64 = 0
+    id: Span = Span {}
+    author: Span = Span {}
+    handle: Span = Span {}
+    text: Span = Span {}
+    likes: Span = Span {}
+    replies: Span = Span {}
+    media: Span = Span {}
+    chat: Span = Span {}
+}
+
+/// What one phone has been told.
+struct Told {
+    init: bool = false
+    flags: u64 = 0
+    volume: i64 = 0
+    speed: u64 = 0
+    viewing: u64 = 0
+    depth: u64 = 0
+    time: u64 = 0
+    length: u64 = 0
+    note: str = "\"\""
+    accounts: str = ""
+    heard: u64 = 0
+    wants: str = "\"\""
+    ordered: str = ""
+    post: str = "" // its id, when there is one
+    // What the last state said of the post and of the ones next to it. Most states change neither.
+    post_was: std.bytes.Bytes
+    near_was: std.bytes.Bytes
+    marks: u64 = 0
+    likes: u64 = 0
+    replies: u64 = 0
+    chat: str = "\"\""
+    seen: Vec<str> = []
+    near: bool = false // it wants the posts next to the one on screen, and to hear which of its marks was reached
+    beside: std.bytes.Bytes
+    phone: str = ""
+    passed: u64 = 0 // the last mark reached while the window was closed
+    marked: u64 = 0 // and the last one told
+}
+
+fn at(b: [u8], s: Span) -> [u8] from { b } { b[s.from..s.to] }
+/// A text as it stands, quotes and all; `""` when it is none.
+fn words(b: [u8], s: Span) -> str { if lane.is_text(at(b, s)) { std.text.from_utf8_slice(at(b, s)) ?? "\"\"" } else { "\"\"" } }
+/// A value as it stands, or null.
+fn plain(b: [u8]) -> str { if b.len() == 0 { "null" } else { std.text.from_utf8_slice(b) ?? "null" } }
+
+fn find_all(b: [u8]) -> Found {
+    let f = Found {}
+    let from: u64 = 0
+    while lane.next_entry(b, mut from) is .Some(e) {
+        let s = Span { from: e.v0, to: e.v1 }
+        let on: u64 = if lane.is_true(at(b, s)) { 1 } else { 0 }
+        match std.text.from_utf8_slice(b[e.k0..e.k1]) ?? "" {
+            "open" => { f.flags = f.flags | on },
+            "source" => { if lane.inside(at(b, s)) == b"ig" { f.flags = f.flags | 2 } },
+            "auto" => { f.flags = f.flags | on * 4 },
+            "muted" => { f.flags = f.flags | on * 8 },
+            "refreshing" => { f.flags = f.flags | on * 16 },
+            "paused" => { f.flags = f.flags | on * 32 },
+            "signed_out" => { f.flags = f.flags | on * 64 },
+            "video" => { f.flags = f.flags | on * 128 },
+            "top" => { f.flags = f.flags | on * 256 },
+            "thread" => { f.flags = f.flags | on * 512 },
+            "can_dive" => { f.flags = f.flags | on * 1024 },
+            "volume" => { f.volume = s },
+            "speed" => { f.speed = s },
+            "viewing" => { f.viewing = s },
+            "depth" => { f.depth = s },
+            "time" => { f.time = s },
+            "length" => { f.length = s },
+            "note" => { f.note = s },
+            "heard" => { f.heard = s },
+            "wants" => { f.wants = s },
+            "ordered" => { f.ordered = s },
+            "accounts" => { f.accounts = s },
+            "post" => { f.post = s },
+            "near" => { f.near = s },
+            "marks" => { f.marks = s },
+            _ => (),
+        }
+    }
+    f
+}
+
+/// The post that stands at `s`, null or not.
+fn find_post(b: [u8], s: Span) -> Post {
+    let p = Post {}
+    let from: u64 = 0
+    while lane.next_entry(at(b, s), mut from) is .Some(e) {
+        let v = Span { from: s.from + e.v0, to: s.from + e.v1 }
+        let on: u64 = if lane.is_true(at(b, v)) { 1 } else { 0 }
+        match std.text.from_utf8_slice(b[s.from + e.k0..s.from + e.k1]) ?? "" {
+            "id" => { p.id = v },
+            "author" => { p.author = v },
+            "handle" => { p.handle = v },
+            "text" => { p.text = v },
+            "likes" => { p.likes = v },
+            "replies" => { p.replies = v },
+            "media" => { p.media = v },
+            "chat" => { p.chat = v },
+            "liked" => { p.marks = p.marks | on },
+            "reposted" => { p.marks = p.marks | on * 2 },
+            "following" => { p.marks = p.marks | on * 4 },
+            "interested" => { p.marks = p.marks | on * 8 },
+            "disliked" => { p.marks = p.marks | on * 16 },
+            "shared" => { p.marks = p.marks | on * 32 },
+            _ => (),
+        }
+    }
+    p
+}
+
+/// Adds `"name":value` to an object that is being written.
+@inline(never) fn put(mut out: std.bytes.Bytes, name: str, value: [u8]) {
+    lane.add(mut out, if out.is_empty() { "{\"" } else { ",\"" }, name, "\":")
+    out.push_bytes(value)
+}
+@inline(never) fn put_number(mut out: std.bytes.Bytes, name: str, n: u64) { put(mut out, name, "$n") }
+/// The same for a field of a post, unless there is nothing in it.
+@inline(never) fn put_some(mut out: std.bytes.Bytes, name: str, v: [u8]) { if lane.says(v) || lane.count(v) != 0 { put(mut out, name, v) } }
+fn closed(mut out: std.bytes.Bytes) -> str {
+    if out.is_empty() { return "" }
+    out.push_byte('}')
+    out.to_str() ?? ""
+}
+
+/// What a phone shows of a post, under short names. `flags`: also when it has none.
+fn card(b: [u8], p: Post, flags: bool, mut out: std.bytes.Bytes) {
+    put_some(mut out, "a", at(b, p.author))
+    put_some(mut out, "c", at(b, p.chat))
+    if flags || p.marks != 0 { put_number(mut out, "f", p.marks) }
+    put_some(mut out, "h", at(b, p.handle))
+    put(mut out, "i", words(b, p.id))
+    put_some(mut out, "l", at(b, p.likes))
+    put_some(mut out, "m", at(b, p.media))
+    put_some(mut out, "r", at(b, p.replies))
+    put_some(mut out, "x", at(b, p.text))
+}
+
+fn Told.knows(t: Told, id: str) -> bool { t.seen.contains(id) }
+
+fn Told.remember(mut t: Told, id: str) {
+    t.seen.push(id.clone())
+    if t.seen.len() > CARDS { t.seen.remove(0) catch { _ => return }; () }
+}
+
+/// Whether this is what was there before; it is remembered from now on.
+fn same(mut was: std.bytes.Bytes, b: [u8]) -> bool {
+    if was.view_of() == b { return true }
+    was.clear()
+    was.push_bytes(b)
+    false
+}
+
+/// The post on screen, or "" when there is no news of it.
+fn Told.post_news(mut t: Told, b: [u8], s: Span) -> str {
+    let v = at(b, s)
+    if same(mut t.post_was, v) { return "" }
+    if v.len() == 0 || v[0] == 'n' {
+        if t.post.is_empty() { return "" }
+        t.post = ""
+        return "null"
+    }
+    let p = find_post(b, s)
+    let id = words(b, p.id)
+    let (likes, replies) = (lane.count(at(b, p.likes)), lane.count(at(b, p.replies)))
+    let chat = words(b, p.chat)
+    let new_chat = chat != t.chat
+    let out = std.bytes.Bytes.new()
+    if t.post == id {
+        if new_chat { put(mut out, "c", chat) }
+        if p.marks != t.marks { put_number(mut out, "f", p.marks) }
+        if likes != t.likes { put_number(mut out, "l", likes) }
+        if replies != t.replies { put_number(mut out, "r", replies) }
+    } else if t.knows(id) {
+        // Sent to T3 since the phone last heard of it, maybe.
+        if chat.len() > 2 { put(mut out, "c", chat) }
+        put_number(mut out, "f", p.marks)
+        put(mut out, "i", id)
+        t.seen.retain { o => o != id }
+        t.remember(id)
+    } else {
+        card(b, p, false, mut out)
+        t.remember(id)
+    }
+    t.post = id
+    t.marks = p.marks
+    t.likes = likes
+    t.replies = replies
+    t.chat = chat
+    closed(mut out)
+}
+
+fn Told.new() -> Told { Told { post_was: std.bytes.Bytes.new(), near_was: std.bytes.Bytes.new(), beside: std.bytes.Bytes.new() } }
+
+/// The ids of the posts in a list, and what is new of them, for `cards`.
+fn Told.ids(mut t: Told, b: [u8], list: Span, mut cards: std.bytes.Bytes) -> str {
+    let out = std.bytes.Bytes.new()
+    let from: u64 = 0
+    while lane.next_entry(at(b, list), mut from) is .Some(e) {
+        lane.add(mut out, if out.is_empty() { "[" } else { "," }, t.neighbour(b, Span { from: list.from + e.v0, to: list.from + e.v1 }, mut cards), "")
+    }
+    lane.add(mut out, if out.is_empty() { "[]" } else { "]" }, "", "")
+    out.to_str() ?? "[]"
+}
+
+fn Told.neighbour(mut t: Told, b: [u8], s: Span, mut cards: std.bytes.Bytes) -> str {
+    let p = find_post(b, s)
+    if !lane.is_text(at(b, p.id)) { return "null" }
+    let id = words(b, p.id)
+    if !t.knows(id) {
+        t.remember(id)
+        let out = std.bytes.Bytes.new()
+        card(b, p, false, mut out)
+        lane.add(mut cards, if cards.is_empty() { "[" } else { "," }, closed(mut out), "")
+    }
+    id
+}
+
+/// What changed for this phone, "" when nothing did. `raw` is one line of the window.
+fn Told.news(mut t: Told, b: [u8]) -> str {
+    if !lane.is_object(b) { return "" }
+    let f = find_all(b)
+    let first = !t.init
+    t.init = true
+    let v = at(b, f.volume)
+    let volume: i64 = if v.len() > 0 && lane.digit(v[0]) { lane.count(v).to_i64() } else { -1 }
+    let post = t.post_news(b, f.post)
+    // The posts before and after, nearest first, and the other site's: contents once, then only ids.
+    let beside = std.bytes.Bytes.new()
+    let cards = std.bytes.Bytes.new()
+    if t.near && !same(mut t.near_was, at(b, f.near)) {
+        let (before, after, other) = (Span {}, Span {}, Span {})
+        let from: u64 = 0
+        while lane.next_entry(at(b, f.near), mut from) is .Some(e) {
+            let s = Span { from: f.near.from + e.v0, to: f.near.from + e.v1 }
+            match std.text.from_utf8_slice(b[f.near.from + e.k0..f.near.from + e.k1]) ?? "" {
+                "before" => { before = s },
+                "after" => { after = s },
+                "other" => { other = s },
+                _ => (),
+            }
+        }
+        put(mut beside, "b", t.ids(b, before, mut cards))
+        put(mut beside, "n", t.ids(b, after, mut cards))
+        put(mut beside, "o", t.neighbour(b, other, mut cards))
+        beside.push_byte('}')
+        if same(mut t.beside, beside) { beside.clear() }
+        if !cards.is_empty() { cards.push_byte(']') }
+    }
+    let out = std.bytes.Bytes.new()
+    let accounts = short_accounts(at(b, f.accounts))
+    if first || accounts != t.accounts { put(mut out, "a", accounts); t.accounts = accounts }
+    if !cards.is_empty() { put(mut out, "c", cards) }
+    let length = lane.seconds(at(b, f.length))
+    if first || length != t.length { t.length = length; put_number(mut out, "d", length) }
+    if t.near {
+        let marked = std.num.max(lane.count(lane.field(at(b, f.marks), t.phone)), t.passed)
+        if first || marked != t.marked { t.marked = marked; put_number(mut out, "e", marked) }
+    }
+    if first || f.flags != t.flags { t.flags = f.flags; put_number(mut out, "f", f.flags) }
+    if !beside.is_empty() { put(mut out, "k", beside) }
+    let note = words(b, f.note)
+    if first || note != t.note { put(mut out, "n", note); t.note = note }
+    let heard = lane.count(at(b, f.heard))
+    if first || heard != t.heard { t.heard = heard; put_number(mut out, "o", heard) }
+    if !post.is_empty() { put(mut out, "p", post) }
+    let wants = words(b, f.wants)
+    if first || wants != t.wants { put(mut out, "q", wants); t.wants = wants }
+    let speed = lane.count(at(b, f.speed))
+    if first || speed != t.speed { t.speed = speed; put_number(mut out, "s", speed) }
+    let time = lane.seconds(at(b, f.time))
+    if first || time != t.time { t.time = time; put_number(mut out, "t", time) }
+    let ordered = at(b, f.ordered)
+    if ordered.len() > 3 && ordered[0] == '[' && ordered[1] == '"' && ordered[2] != '"' {
+        let words = plain(ordered)
+        if words != t.ordered { put(mut out, "u", words); t.ordered = words }
+    }
+    if first || volume != t.volume { t.volume = volume; put(mut out, "v", "$volume") }
+    let viewing = lane.count(at(b, f.viewing))
+    if first || viewing != t.viewing { t.viewing = viewing; put_number(mut out, "w", viewing) }
+    let depth = lane.count(at(b, f.depth))
+    if first || depth != t.depth { t.depth = depth; put_number(mut out, "z", depth) }
+    closed(mut out)
+}
+
+/// `[[1 for Instagram, folder, name, 1 for the one in use], ..]`
+fn short_accounts(b: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    let from: u64 = 0
+    while lane.next_entry(b, mut from) is .Some(e) {
+        let a = b[e.v0..e.v1]
+        lane.add(mut out, if out.is_empty() { "[[" } else { ",[" }, if lane.inside(lane.field(a, "source")) == b"ig" { "1," } else { "0," }, plain(lane.field(a, "dir")))
+        lane.add(mut out, ",", plain(lane.field(a, "name")), if lane.is_true(lane.field(a, "on")) { ",1]" } else { ",0]" })
+    }
+    lane.add(mut out, if out.is_empty() { "[]" } else { "]" }, "", "")
+    out.to_str() ?? "[]"
+}

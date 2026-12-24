@@ -1,0 +1,18 @@
+[Unit]
+Description=Phone remote for the doomscroller (Tailscale only)
+After=graphical-session.target
+# However often it stops, it comes back.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/doom-remote
+Restart=always
+RestartSec=1
+MemoryMax=32M
+# A tap never waits for the disk.
+MemorySwapMax=0
+# A tap comes before builds and other agents.
+CPUWeight=1000
+
+[Install]
+WantedBy=graphical-session.target
