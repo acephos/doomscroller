@@ -117,7 +117,7 @@ pub fn Conn.send_file<T>(mut c: Conn<T>, file: i32, left: u64) { c.file = file; 
         let n = push(c.fd, c.out)
         if n < 0 { c.end(); return }
         if n == 0 { break }
-        consume(mut c.out, n.to_u64())
+        if c.left > 0 { c.out.consume(n.to_u64()) } else { consume(mut c.out, n.to_u64()) }
         c.stuck = now + limit
     }
     if c.out.is_empty() {
@@ -151,7 +151,7 @@ pub fn new_room() -> Vec<u8> { std.Vec.zeroed_u8(16384) }
 
 /// The next piece of the file that is being sent.
 fn Conn.fill<T>(mut c: Conn<T>) needs { C } {
-    let buf: [u8; 65536] = [0; 65536]
+    let buf = std.Vec.zeroed_u8(65536) // not on the stack: what that once held stays in memory
     let n = C.read(c.file, mut buf[0..std.num.min(c.left, 65536)])
     if n <= 0 { c.left = 0; return }
     put(mut c.out, buf[0..n.to_u64()])

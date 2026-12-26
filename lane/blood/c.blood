@@ -27,6 +27,7 @@ pub shareable extern service C {
     fn uid() -> u32 = "getuid"
     fn me() -> i32 = "getpid"
     fn keep(what: i32) -> i32 = "mlockall"
+    fn give_back(keep: u64) -> i32 = "malloc_trim" // memory that was let go, to the rest of the computer
     fn clock(id: i32, mut out: Time) -> i32 = "clock_gettime"
 
     fn list(fd: i32, mut buf: [u8]) -> i64 = "getdents64"
@@ -162,7 +163,7 @@ pub fn names_in(folder: str) -> Vec<str> needs { C } {
     let out: Vec<str> = []
     let fd = C.open(z(folder), READ, 0)
     if fd < 0 { return out }
-    let buf: [u8; 32768] = [0; 32768]
+    let buf: [u8; 4096] = [0; 4096] // small: what the stack once held stays in memory
     let n = C.list(fd, mut buf)
     while n > 0 {
         for name in names(buf[0..n.to_u64()]) { out.push(name.clone()) }
