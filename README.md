@@ -33,9 +33,9 @@ From a cold start the first picture is up after 0.16 s. [How it is measured](ben
 
 | The phones' server | |
 |:---|---:|
-| Memory | 0.7 MB |
+| Memory | 0.3 MB |
 | Processor at rest | 0.01 % |
-| Size of the program | 240 KB |
+| Size of the program | 140 KB |
 | A tap, from the phone's socket to the window's | 0.031 ms; a bare copy takes 0.027 |
 
 ## Made with Blood and Rune
