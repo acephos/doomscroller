@@ -13,7 +13,7 @@ cd .work
 "$blood" test
 [[ ${1:-} != test ]] || exit 0
 # --strip-blame leaves out where in the source a check stopped it; build without it to know.
-"$blood" build remote.main --release --opt s --strip-blame -o doom-remote
+"$blood" build remote.main --release --opt z --strip-blame -o doom-remote
 strip doom-remote
 mv doom-remote ../../bin/doom-remote
 ls -l ../../bin/doom-remote

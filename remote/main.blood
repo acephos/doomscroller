@@ -14,7 +14,7 @@
 /// whatever takes time runs as a program of its own.
 namespace remote
 
-const PORT: u64 = 7666
+const PORT: str = "7666"
 const PATIENT: i64 = 2000000 // how long the window may take to answer a browser
 const COMING: i64 = 8000000 // and to come up
 const SOON: i64 = 5000 // how often to look for a window that is about to be there
@@ -35,7 +35,7 @@ struct Phone {
     got: std.bytes.Bytes
     asks: bool = false // a browser, that wants one answer
     until: i64 = NEVER // and how long it waits for it
-    held: Vec<str> = [] // commands for a window that is coming up
+    held: std.bytes.Bytes // commands for a window that is coming up, a line each
     leaning: bool = false // its finger holds the picture off its place
     page: u64 = 0 // the last news of the sign-in page it was told
     picture: u64 = 0
@@ -60,49 +60,50 @@ struct Server {
     t3: str
     sock: str
     doom: str // the program with the window, and with the sign-in page
-    number: u64 // of the port
+    number: str // of the port
     find_at: i64 = 0 // when to ask Tailscale for our address, NEVER once it is known
     ear: i32 = -1 // tells when the window's socket appears
     look_at: i64 = NEVER // when to look for the window again
     look_until: i64 = 0 // it is about to be there
+    news: std.bytes.Bytes // room for what a phone is told, kept from one state to the next
     signin: SignIn
 }
 
-fn new_phone() -> Phone { Phone { told: Told.new(), to: std.bytes.Bytes.new(), got: std.bytes.Bytes.new() } }
+fn new_phone() -> Phone { Phone { told: Told.new(), to: new(), got: new(), held: new() } }
 
 /// Commands that are worth starting the window for.
-fn wakes(line: str) -> bool { line == "open" || line == "names" || line.starts_with("signout:") || line.starts_with("link:") }
+@inline(never) fn wakes(line: [u8]) -> bool { line == b"open" || line == b"names" || lane.begins(line, "signout:") || lane.begins(line, "link:") }
 
-/// `mark:PHONE:N` as PHONE and N.
-fn mark_of(line: str) -> Option<(str, str)> { if line.starts_with("mark:") { lane.split(line[5..line.len()], ":") } else { .None } }
+/// `mark:PHONE:N`
+@inline(never) fn is_mark(line: [u8]) -> bool { lane.begins(line, "mark:") && std.bytes.find_byte(line, 5, line.len(), ':') < line.len() }
+fn phone_of(line: [u8]) -> [u8] from { line } { let at: u64 = 5; lane.part(line, mut at, ':') }
+fn mark_of(line: [u8]) -> u64 { let at: u64 = 5; lane.part(line, mut at, ':'); lane.count(line[at..line.len()]) }
 
 // The window
 
 /// Gives a connection its line to the window. False while that doesn't run.
-fn Server.reach(mut s: Server, i: u64, first: str) -> bool needs { lane.C } {
+@inline(never) fn Server.reach(mut s: Server, i: u64, a: [u8], b: [u8], c: [u8]) -> bool needs { lane.C } {
     let fd = lane.reach(s.sock)
     if fd < 0 { return false }
     lane.C.watch(s.ep, 1, fd, lane.Event { what: lane.IN, fd })
     s.port.conns[i].more.link = fd
     s.port.conns[i].more.got.clear()
     s.port.conns[i].more.to.clear()
-    s.port.conns[i].more.to.push_str(first)
-    s.write(i)
+    s.port.conns[i].more.write(s.ep, a, b, c)
 }
 
-/// Sends the window what waits for it. False when it isn't there any more.
-fn Server.write(mut s: Server, i: u64) -> bool needs { lane.C } {
-    let fd = s.port.conns[i].more.link
-    if s.port.conns[i].more.to.is_empty() { return true }
-    let n = lane.push(fd, s.port.conns[i].more.to)
-    if n < 0 { s.port.conns[i].more.unlink(); return false }
-    s.port.conns[i].more.to.consume(n.to_u64())
-    let waits = !s.port.conns[i].more.to.is_empty()
-    if waits { lane.C.watch(s.ep, 3, fd, lane.Event { what: lane.IN | lane.OUT, fd }); () }
+/// Sends the window what waits for it, and this behind it. False when it isn't there any more.
+@inline(never) fn Phone.write(mut p: Phone, ep: i32, a: [u8], b: [u8], c: [u8]) -> bool needs { lane.C } {
+    lane.add(mut p.to, a, b, c)
+    if p.to.is_empty() { return true }
+    let n = lane.push(p.link, p.to)
+    if n < 0 { p.unlink(); return false }
+    p.to.consume(n.to_u64())
+    if !p.to.is_empty() { lane.C.watch(ep, 3, p.link, lane.Event { what: lane.IN | lane.OUT, fd: p.link }); () }
     true
 }
 
-fn Phone.unlink(mut p: Phone) needs { lane.C } {
+@inline(never) fn Phone.unlink(mut p: Phone) needs { lane.C } {
     if p.link < 0 { return }
     lane.C.shutdown(p.link, 2)
     lane.C.close(p.link)
@@ -110,32 +111,28 @@ fn Phone.unlink(mut p: Phone) needs { lane.C } {
 }
 
 /// Hands the window one command of a phone. False while it doesn't run.
-fn Server.pass(mut s: Server, i: u64, line: str) -> bool needs { lane.C } {
-    if s.port.conns[i].more.link >= 0 {
-        s.port.conns[i].more.to.push_str(line)
-        s.port.conns[i].more.to.push_byte('\n')
-        if s.write(i) { return true }
-    }
-    s.reach(i, "follow\n$line\n")
+@inline(never) fn Server.pass(mut s: Server, i: u64, line: [u8]) -> bool needs { lane.C } {
+    (s.port.conns[i].more.link >= 0 && s.port.conns[i].more.write(s.ep, line, "\n", "")) || s.reach(i, FOLLOW, line, "\n")
 }
+const FOLLOW: str = "follow\n"
 
-fn Server.on_window(mut s: Server, i: u64, what: u32) needs { lane.C } {
+@inline(never) fn Server.on_window(mut s: Server, i: u64, what: u32) needs { lane.C } {
     if (what & lane.OUT) != 0 {
         let fd = s.port.conns[i].more.link
         lane.C.watch(s.ep, 3, fd, lane.Event { what: lane.IN, fd })
-        if !s.write(i) { s.lost(i); return }
+        if !s.port.conns[i].more.write(s.ep, "", "", "") { s.lost(i); return }
     }
     if (what & (lane.IN | lane.GONE)) == 0 { return }
-    let more = true
-    let open = true
+    let (more, open) = (true, true)
     while open && more { open = lane.pull(s.port.conns[i].more.link, mut s.port.room, mut s.port.conns[i].more.got, mut more) }
     // Only the newest state counts, when there are several.
-    let got = std.mem.replace(mut s.port.conns[i].more.got, move std.bytes.Bytes.new())
+    let got = std.mem.replace(mut s.port.conns[i].more.got, move new())
     let (from, to, at) = (0u64, 0u64, 0u64)
     while lane.next_line(got, mut at) is .Some(l) { to = at - 1; from = to - l.len() }
     if at > 0 {
-        if s.port.conns[i].more.asks { s.port.conns[i].more.unlink(); s.reply(i, std.text.from_utf8_lossy(got.view_range(from, to)).trim()); return }
-        s.told(i, got.view_range(from, to))
+        let state = got.view_range(from, to)
+        if s.port.conns[i].more.asks { s.port.conns[i].more.unlink(); s.reply(i, lane.sound(lane.rest(state, 0))); return }
+        s.told(i, state)
         lane.consume(mut got, at)
     }
     s.port.conns[i].more.got = got
@@ -143,10 +140,10 @@ fn Server.on_window(mut s: Server, i: u64, what: u32) needs { lane.C } {
 }
 
 /// The window has gone.
-fn Server.lost(mut s: Server, i: u64) needs { lane.C } {
+@inline(never) fn Server.lost(mut s: Server, i: u64) needs { lane.C } {
     s.port.conns[i].more.unlink()
-    if s.port.conns[i].more.asks { s.reply(i, s.sleeping("status")); return }
-    if s.reach(i, "follow\n") { return }
+    if s.port.conns[i].more.asks { s.reply_asleep(i, "status"); return }
+    if s.reach(i, FOLLOW, "", "") { return }
     s.told(i, asleep(s.data, "status"))
     s.look()
 }
@@ -157,114 +154,124 @@ fn Server.look(mut s: Server) { s.look_at = if s.now < s.look_until { s.now + SO
 fn Server.look_soon(mut s: Server) { s.look_until = s.now + COMING; s.look_at = s.now }
 
 /// Looks for the window for everybody who misses it.
-fn Server.look_now(mut s: Server) needs { lane.C } {
+@inline(never) fn Server.look_now(mut s: Server) needs { lane.C } {
     let missed = false
     for i in 0..s.port.conns.len() {
-        let kind = s.port.conns[i].kind
-        if s.port.conns[i].over || s.port.conns[i].more.link >= 0 || (kind != .Deck && s.port.conns[i].more.held.is_empty()) { continue }
-        let asks = kind != .Deck
-        let words = if asks { "" } else { "follow\n" }
-        for l in s.port.conns[i].more.held { words.push("$l\n") }
-        if !s.reach(i, words) { missed = true; break }
-        s.port.conns[i].more.held.clear()
-        if asks { s.port.conns[i].more.asks = true; s.port.conns[i].more.until = s.now + PATIENT }
+        let asks = s.port.conns[i].kind != .Deck
+        if s.port.conns[i].over || s.port.conns[i].more.link >= 0 || (asks && s.port.conns[i].more.held.is_empty()) { continue }
+        let held = std.mem.replace(mut s.port.conns[i].more.held, move new())
+        if !s.reach(i, if asks { "" } else { FOLLOW }, held, "") { s.port.conns[i].more.held = held; missed = true; break }
+        if asks { s.port.conns[i].more.wants_answer(s.now) }
     }
     if !missed { s.look_at = NEVER; return }
     if s.look_until > 0 && s.now >= s.look_until { s.look_until = 0; s.give_up() }
     s.look()
 }
 
+fn Phone.wants_answer(mut p: Phone, now: i64) { p.asks = true; p.until = now + PATIENT }
+
 /// The window did not come: what waited for it is answered without.
-fn Server.give_up(mut s: Server) needs { lane.C } {
+@inline(never) fn Server.give_up(mut s: Server) needs { lane.C } {
     for i in 0..s.port.conns.len() {
         if s.port.conns[i].more.held.is_empty() { continue }
-        let held = std.mem.take(mut s.port.conns[i].more.held)
-        for l in held {
-            if s.port.conns[i].kind != .Deck { s.reply(i, s.sleeping(l)) } else { s.without(i, l) }
-        }
+        let held = std.mem.replace(mut s.port.conns[i].more.held, move new())
+        let at: u64 = 0
+        while lane.next_line(held, mut at) is .Some(l) { if s.port.conns[i].kind != .Deck { s.reply_asleep(i, l) } else { s.without(i, l) } }
     }
 }
 
-fn Server.wake(mut s: Server) needs { lane.C } {
+/// Keeps a command until the window is there, and starts that.
+@inline(never) fn Server.wake(mut s: Server, i: u64, line: [u8]) needs { lane.C } {
+    lane.add(mut s.port.conns[i].more.held, line, "\n", "")
     s.look_soon()
     for k in s.kids.all { if k.job == .Starting { return } }
-    s.kids.run(["systemctl", "--user", "start", "doom"], .Starting, false, false, s.now, 60 * lane.SECOND)
+    s.kids.go("systemctl\0--user\0start\0doom\0", .Starting, false, false, s.now, 60 * lane.SECOND)
     ()
 }
 
-fn Server.sleeping(s: Server, command: str) -> str needs { lane.C } {
-    if command.starts_with("use:") {
-        if lane.split(command[4..command.len()], ":") is .Some((site, dir)) {
-            if site == "x" || site == "ig" { choose(s.data, site == "ig", dir) }
-        }
+@inline(never) fn Server.sleeping(s: Server, command: [u8]) -> std.bytes.Bytes needs { lane.C } {
+    if lane.begins(command, "use:") {
+        let at: u64 = 4
+        let site = lane.part(command, mut at, ':')
+        if at <= command.len() && (site == b"x" || site == b"ig") { choose(s.data, site == b"ig", command[at..command.len()]) }
     }
     asleep(s.data, command)
 }
 
 /// Does a phone's command without the window.
-fn Server.without(mut s: Server, i: u64, line: str) needs { lane.C } {
-    if mark_of(line) is .Some((_, n)) {
-        s.port.conns[i].more.told.passed = lane.number(n) ?? 0
-        s.told(i, asleep(s.data, "status"))
-    } else { s.told(i, s.sleeping(line)) }
+@inline(never) fn Server.without(mut s: Server, i: u64, line: [u8]) needs { lane.C } {
+    if is_mark(line) { s.port.conns[i].more.told.passed = mark_of(line) }
+    s.told(i, s.sleeping(line))
 }
 
 // The phones
 
-fn Server.told(mut s: Server, i: u64, state: [u8]) needs { lane.C } {
-    let news = s.port.conns[i].more.told.news(state)
-    if !news.is_empty() { s.port.conns[i].say(news, s.now) }
+@inline(never) fn Server.told(mut s: Server, i: u64, state: [u8]) needs { lane.C } {
+    s.port.conns[i].more.told.news(state, mut s.news)
+    if !s.news.is_empty() { s.port.conns[i].say(s.news, s.now) }
 }
 
 /// One line from a phone.
-fn Server.act(mut s: Server, i: u64, line: str) needs { lane.C } {
-    if line == "p" { return }
-    if line.starts_with("page ") { s.on_page(line[5..line.len()]); return }
-    if line.starts_with("signin ") { s.sign_in(line[7..line.len()].clone()); return }
-    if line == "near" { s.port.conns[i].more.told.near = true; return }
-    if line == "t3" { s.port.conns[i].say(menu(s.t3, s.data), s.now); return }
-    if line.starts_with("lean:") { s.port.conns[i].more.leaning = line != "lean:0" }
-    if mark_of(line) is .Some((phone, _)) { s.port.conns[i].more.told.phone = phone.clone() }
-    if !s.port.conns[i].more.held.is_empty() { s.port.conns[i].more.held.push(line.clone()); return }
+@inline(never) fn Server.act(mut s: Server, i: u64, line: [u8]) needs { lane.C } {
+    if line == b"p" { return }
+    if lane.begins(line, "page ") { s.on_page(line[5..line.len()]); return }
+    if lane.begins(line, "signin ") { s.sign_in(line[7..line.len()]); return }
+    if line == b"near" { s.port.conns[i].more.told.near = true; return }
+    if line == b"t3" { s.port.conns[i].say(menu(s.t3, s.data), s.now); return }
+    if lane.begins(line, "lean:") { s.port.conns[i].more.leaning = line != b"lean:0" }
+    if is_mark(line) { s.port.conns[i].more.told.phone = lane.text(phone_of(line)) }
+    if !s.port.conns[i].more.held.is_empty() { lane.add(mut s.port.conns[i].more.held, line, "\n", ""); return }
     if s.pass(i, line) { return }
-    if wakes(line) { s.port.conns[i].more.held.push(line.clone()); s.wake() } else { s.without(i, line); s.look() }
+    if wakes(line) { s.wake(i, line) } else { s.without(i, line); s.look() }
 }
 
 /// What a browser asks.
-fn Server.serve(mut s: Server, i: u64, head: str) needs { lane.C } {
-    let lines = head.split("\n")
-    let first = lines[0].trim().split(" ")
+@inline(never) fn Server.serve(mut s: Server, i: u64, head: [u8]) needs { lane.C } {
+    let at: u64 = 0
+    let first = lane.rest(lane.part(head, mut at, '\n'), 0)
     let ours = false
-    for l in lines { if std.text.ascii_lower_str(l).starts_with("x-doom:") { ours = true } }
-    let (method, path) = (first[0].clone(), if first.len() > 1 { first[1].clone() } else { "" })
-    if method == "GET" && path == "/" { s.port.conns[i].respond(lane.page("200 OK", "text/html; charset=utf-8", PAGE, false), s.now); return }
-    if method == "GET" && path == "/doom.apk" { s.serve_app(i); return }
-    if method != "POST" || !ours || !path.starts_with("/do/") { s.port.conns[i].respond(lane.page("404 Not Found", "text/plain", "Not found", false), s.now); return }
-    let command = path[4..path.len()].clone()
-    if s.reach(i, "$command\n") { s.port.conns[i].more.asks = true; s.port.conns[i].more.until = s.now + PATIENT }
-    else if wakes(command) { s.port.conns[i].more.held.push(command); s.wake() }
-    else { s.reply(i, s.sleeping(command)) }
+    while at < head.len() { if lane.begins_like(lane.part(head, mut at, '\n'), "x-doom:") { ours = true } }
+    let w: u64 = 0
+    let method = lane.part(first, mut w, ' ')
+    let path = lane.part(first, mut w, ' ')
+    let get = method == b"GET"
+    if get && path == b"/" { s.respond(i, "200 OK", "text/html; charset=utf-8", PAGE); return }
+    if get && path == b"/doom.apk" { s.serve_app(i); return }
+    if method != b"POST" || !ours || !lane.begins(path, "/do/") { s.not_found(i); return }
+    let command = path[4..path.len()]
+    if s.reach(i, command, "\n", "") { s.port.conns[i].more.wants_answer(s.now) }
+    else if wakes(command) { s.wake(i, command) }
+    else { s.reply_asleep(i, command) }
 }
 
-fn Server.reply(mut s: Server, i: u64, state: str) needs { lane.C } {
+@inline(never) fn Server.respond(mut s: Server, i: u64, status: str, kind: str, body: str) needs { lane.C } {
+    s.port.conns[i].respond(lane.page(status, kind, body, false), s.now)
+}
+fn Server.not_found(mut s: Server, i: u64) needs { lane.C } { s.respond(i, "404 Not Found", "text/plain", "Not found") }
+
+@inline(never) fn Server.reply(mut s: Server, i: u64, state: str) needs { lane.C } {
     s.port.conns[i].more.asks = false
-    s.port.conns[i].respond(lane.page("200 OK", "application/json", state, false), s.now)
+    s.respond(i, "200 OK", "application/json", state)
 }
+@inline(never) fn Server.reply_asleep(mut s: Server, i: u64, command: [u8]) needs { lane.C } { s.reply(i, lane.text(s.sleeping(command))) }
 
-fn Server.serve_app(mut s: Server, i: u64) needs { lane.C } {
-    let file = lane.C.open(lane.z("${s.data}/doom.apk"), lane.READ, 0)
-    if file < 0 { s.port.conns[i].respond(lane.page("404 Not Found", "text/plain", "Not found", false), s.now); return }
+@inline(never) fn Server.serve_app(mut s: Server, i: u64) needs { lane.C } {
+    let file = lane.C.open(lane.joined(s.data, "/doom.apk", "\0"), lane.READ, 0)
+    if file < 0 { s.not_found(i); return }
     let size = std.num.max(lane.C.seek(file, 0, 2), 0).to_u64()
     lane.C.seek(file, 0, 0)
-    s.port.conns[i].file = file
-    s.port.conns[i].left = size
-    s.port.conns[i].respond("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Length: $size\r\nContent-Disposition: attachment; filename=\"doom.apk\"\r\nConnection: close\r\n\r\n", s.now)
+    let out = new()
+    lane.put(mut out, "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Length: ")
+    lane.put_number(mut out, size)
+    lane.put(mut out, "\r\nContent-Disposition: attachment; filename=\"doom.apk\"\r\nConnection: close\r\n\r\n")
+    s.port.conns[i].send_file(file, size)
+    s.port.conns[i].respond(out, s.now)
 }
 
 // The sign-in page
 
 /// Tells a phone what is new of the sign-in page. A phone that still has the last picture coming gets the newest after it.
-fn Server.show_page(mut s: Server, i: u64) needs { lane.C } {
+@inline(never) fn Server.show_page(mut s: Server, i: u64) needs { lane.C } {
     if s.port.conns[i].over || s.port.conns[i].kind != .Deck { return }
     if s.port.conns[i].more.page != s.signin.page_n {
         s.port.conns[i].more.page = s.signin.page_n
@@ -272,60 +279,70 @@ fn Server.show_page(mut s: Server, i: u64) needs { lane.C } {
     }
     if s.port.conns[i].more.picture == s.signin.picture_n || !s.port.conns[i].out.is_empty() { return }
     s.port.conns[i].more.picture = s.signin.picture_n
-    if !s.signin.picture.is_empty() { s.port.conns[i].say_with("J${s.signin.picture.len()}", s.signin.picture, s.now) }
+    if s.signin.picture.is_empty() { return }
+    let head = new()
+    lane.put(mut head, "J")
+    lane.put_number(mut head, s.signin.picture.len())
+    s.port.conns[i].say_with(head, s.signin.picture, s.now)
 }
 
-fn Server.show_pages(mut s: Server) needs { lane.C } { for i in 0..s.port.conns.len() { s.show_page(i) } }
+@inline(never) fn Server.show_pages(mut s: Server) needs { lane.C } { for i in 0..s.port.conns.len() { s.show_page(i) } }
 
-fn SignIn.is(mut g: SignIn, page: str, over: bool) {
+@inline(never) fn SignIn.is(mut g: SignIn, page: [u8], over: bool) {
     g.over = over
     if over { g.picture.clear() }
-    if g.page == page { return }
-    g.page = page.clone()
+    if std.bytes.eq(g.page, page) { return }
+    g.page = lane.text(page)
     g.page_n += 1
 }
 
 /// What the finger does on it.
-fn Server.on_page(mut s: Server, input: str) needs { lane.C } {
-    if s.signin.kid != 0 { s.kids.tell(s.signin.kid, "$input\n"); () }
-    else if input == "cancel" { s.signin.is("{\"g\":null}", true); s.show_pages() }
+@inline(never) fn Server.on_page(mut s: Server, input: [u8]) needs { lane.C } {
+    if s.signin.kid != 0 { s.kids.tell(s.signin.kid, lane.joined(input, "\n", "")); () }
+    else if input == b"cancel" { s.signin.is("{\"g\":null}", true); s.show_pages() }
 }
 
 /// `SITE WIDTH HEIGHT [NAME]`
-fn Server.sign_in(mut s: Server, words: str) needs { lane.C } {
-    let w = words.split(" ")
-    if s.signin.kid != 0 || w.len() < 3 || (w[0] != "x" && w[0] != "ig") { return }
-    let (.Some(width), .Some(height)) = (lane.number(w[1]), lane.number(w[2])) else { return }
-    let name: str = if w.len() > 3 { w[3].clone() } else { "" }
-    let b: [u8] = name
+@inline(never) fn Server.sign_in(mut s: Server, words: [u8]) needs { lane.C } {
+    let at: u64 = 0
+    let site = lane.part(words, mut at, ' ')
+    if s.signin.kid != 0 || (site != b"x" && site != b"ig") { return }
+    let (.Some(width), .Some(height)) = (lane.number(lane.part(words, mut at, ' ')), lane.number(lane.part(words, mut at, ' '))) else { return }
+    let name = lane.part(words, mut at, ' ')
     let plain = true
-    for i in 0..b.len() { if !lane.digit(b[i]) && b[i] != '_' && b[i] != '.' && !(b[i] >= 'a' && b[i] <= 'z') && !(b[i] >= 'A' && b[i] <= 'Z') { plain = false } }
-    if !plain { name = "" }
-    s.signin.site = w[0].clone()
-    s.signin.is("{\"g\":{\"s\":\"${w[0]}\"}}", false)
+    for c in name { let low = c | 32; if !lane.digit(c) && c != '_' && c != '.' && !(low >= 'a' && low <= 'z') { plain = false } }
+    if !plain { name = b"" }
+    s.signin.site = lane.text(site)
+    s.signin.is(lane.joined("{\"g\":{\"s\":\"", site, "\"}}"), false)
     s.signin.picture.clear()
     // A browser needs more room than this service may take.
-    let of: Vec<str> = ["systemd-run", "--user", "--scope", "--quiet", "--collect", s.doom.clone(), "signin", w[0].clone(), "${std.num.clamp(width, 200, 1200)}", "${std.num.clamp(height, 200, 1200)}", name]
-    s.signin.kid = s.kids.run(of, .SigningIn, true, false, s.now, NEVER)
+    let of = new()
+    lane.add(mut of, "systemd-run\0--user\0--scope\0--quiet\0--collect\0", s.doom, "\0signin\0")
+    lane.add(mut of, site, "\0", "")
+    lane.put_number(mut of, std.num.clamp(width, 200, 1200))
+    lane.put(mut of, "\0")
+    lane.put_number(mut of, std.num.clamp(height, 200, 1200))
+    lane.add(mut of, "\0", name, "\0")
+    s.signin.kid = s.kids.go(of, .SigningIn, true, false, s.now, NEVER)
     if s.signin.kid == 0 { s.signin_ended() }
     s.show_pages()
 }
 
 /// The page speaks: lines, and pictures behind a `J<length>`. Of several pictures the last one counts.
-fn Server.signin_said(mut s: Server, k: u64) needs { lane.C } {
-    let got = std.mem.replace(mut s.kids.all[k].got, move std.bytes.Bytes.new())
+@inline(never) fn Server.signin_said(mut s: Server, k: u64) needs { lane.C } {
+    let got = std.mem.replace(mut s.kids.all[k].got, move new())
     let (at, done) = (0u64, 0u64)
     while lane.next_line(got, mut at) is .Some(l) {
         if l.len() > 1 && l[0] == 'J' {
             let size = lane.count(l[1..l.len()])
             if at + size > got.len() { break }
             s.signin.picture.clear()
-            s.signin.picture.push_bytes(got.view_range(at, at + size))
+            lane.put(mut s.signin.picture, got.view_range(at, at + size))
             s.signin.picture_n += 1
             at += size
         } else if l.len() > 0 {
-            let line = std.text.from_utf8_lossy(l)
-            s.signin.is(line, line == "{\"g\":null}" || line.starts_with("{\"g\":{\"e\":"))
+            let line = lane.sound(l)
+            s.signin.is(line, std.bytes.eq(line, "{\"g\":null}") || lane.begins(line, "{\"g\":{\"e\":"))
         }
         done = at
     }
@@ -336,16 +353,16 @@ fn Server.signin_said(mut s: Server, k: u64) needs { lane.C } {
     s.show_pages()
 }
 
-fn Server.signin_ended(mut s: Server) needs { lane.C } {
+@inline(never) fn Server.signin_ended(mut s: Server) needs { lane.C } {
     s.signin.kid = 0
-    if !s.signin.over { s.signin.is("{\"g\":{\"e\":\"The sign-in page closed\",\"s\":\"${s.signin.site}\"}}", true) }
+    if !s.signin.over { s.signin.is(lane.joined("{\"g\":{\"e\":\"The sign-in page closed\",\"s\":\"", s.signin.site, "\"}}"), true) }
     s.show_pages()
 }
 
 // The loop
 
 /// Does what has come in, then says that it is here.
-fn Server.take(mut s: Server) needs { lane.C } {
+@inline(never) fn Server.take(mut s: Server) needs { lane.C } {
     let news = std.mem.take(mut s.port.inbox)
     for n in news {
         for i in 0..s.port.conns.len() {
@@ -371,79 +388,89 @@ fn Server.on(mut s: Server, fd: i32, what: u32) needs { lane.C } {
     for i in 0..s.port.conns.len() { if s.port.conns[i].more.link == fd { s.on_window(i, what); return } }
     if s.port.on(fd, what, s.now, { => new_phone() }) { s.take(); return }
     if fd == s.ear { s.on_ear(); return }
-    let .Some(k) = s.kids.find(fd) else { return }
+    if s.kids.find(fd) is .Some(k) { s.on_kid(k, fd, what) }
+}
+
+@inline(never) fn Server.on_kid(mut s: Server, k: u64, fd: i32, what: u32) needs { lane.C } {
     let did = s.kids.on(k, fd, what)
     if s.kids.all[k].job == .SigningIn && s.kids.all[k].number == s.signin.kid { s.signin_said(k) }
-    if did is .Ended { ok } {
-        let .Some(kid) = s.kids.take(k) else { return }
-        if kid.job == .SigningIn && kid.number == s.signin.kid { s.signin_ended() }
-        if kid.job == .Starting && !ok { s.look_until = 0; s.give_up(); s.look() }
-        if kid.job == .Addressing {
-            let ip = (kid.got.to_str() ?? "").split("\n")[0].trim()
-            if ok && s.door(ip) { s.find_at = NEVER } else { s.find_at = s.now + 2 * lane.SECOND }
-        }
+    let .Ended { ok } = did else { return }
+    let .Some(kid) = s.kids.take(k) else { return }
+    if kid.job == .SigningIn && kid.number == s.signin.kid { s.signin_ended() }
+    if kid.job == .Starting && !ok { s.look_until = 0; s.give_up(); s.look() }
+    if kid.job == .Addressing {
+        let at: u64 = 0
+        let ip = lane.rest(lane.part(kid.got, mut at, '\n'), 0)
+        s.find_at = if ok && s.door(ip) { NEVER } else { s.now + 2 * lane.SECOND }
     }
 }
 
 /// Something new stands beside the window's socket.
-fn Server.on_ear(mut s: Server) needs { lane.C } {
+@inline(never) fn Server.on_ear(mut s: Server) needs { lane.C } {
     let buf: [u8; 4096] = [0; 4096]
-    let n = lane.C.read(s.ear, mut buf)
     let ours = false
-    while n > 0 {
-        let end = n.to_u64()
-        if std.bytes.find(buf, 0, end, b"doom.sock") < end { ours = true }
-        n = lane.C.read(s.ear, mut buf)
+    while true {
+        let n = lane.C.read(s.ear, mut buf)
+        if n <= 0 { break }
+        if lane.seek(buf[0..n.to_u64()], "doom.sock") < n.to_u64() { ours = true }
     }
     if ours { s.look_soon() }
 }
 
-fn Server.door(mut s: Server, ip: str) -> bool {
-    let name = "$ip:${s.number}"
+@inline(never) fn Server.door(mut s: Server, ip: [u8]) -> bool {
+    let name = lane.joined(ip, ":", s.number)
     let .Some(at) = lane.address(name) else { return false }
     s.port.doors.push(lane.Door { at, name })
     true
 }
 
 /// Does what is due. Gives when something will be next.
-fn Server.tend(mut s: Server) -> i64 needs { lane.C } {
+@inline(never) fn Server.tend(mut s: Server) -> i64 needs { lane.C } {
     if s.find_at <= s.now {
         s.find_at = NEVER
-        if s.kids.run(["tailscale", "ip", "-4"], .Addressing, false, false, s.now, 5 * lane.SECOND) == 0 { s.find_at = s.now + 2 * lane.SECOND }
+        if s.kids.go("tailscale\0ip\0-4\0", .Addressing, false, false, s.now, 5 * lane.SECOND) == 0 { s.find_at = s.now + 2 * lane.SECOND }
     }
     if s.look_at <= s.now { s.look_now() }
+    let next = NEVER
     for i in 0..s.port.conns.len() {
-        if s.port.conns[i].more.asks && s.port.conns[i].more.until <= s.now { s.port.conns[i].more.unlink(); s.reply(i, s.sleeping("status")) }
+        if s.port.conns[i].more.asks {
+            if s.port.conns[i].more.until <= s.now { s.port.conns[i].more.unlink(); s.reply_asleep(i, "status") }
+            else { next = std.num.min(next, s.port.conns[i].more.until) }
+        }
         if s.port.conns[i].more.picture != s.signin.picture_n { s.show_page(i) }
     }
-    let next = std.num.min(s.port.tend(s.now), s.kids.tend(s.now))
-    if !s.port.inbox.is_empty() || !s.port.gone.is_empty() { s.take() }
-    for c in s.port.conns { if c.more.asks { next = std.num.min(next, c.more.until) } }
+    next = std.num.min(next, std.num.min(s.port.tend(s.now), s.kids.tend(s.now)))
+    if !s.port.inbox.is_empty() || !s.port.gone.is_empty() { s.take(); return s.now } // what that began may be due
     std.num.min(next, std.num.min(s.find_at, s.look_at))
 }
 
 const NEVER: i64 = lane.NEVER
 
+@inline(never) fn given(env: [u8], name: [u8], a: [u8], b: [u8]) -> str { lane.value_of(env, name) ?? lane.joined(a, b, "") }
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, lane.C } {
+    provide { lane.C } {
         lane.stay_in_memory()
-        let env = [std.text.from_utf8_lossy(e) for e in std.os.environ_bytes()]
-        let home = std.sys.Env.var("HOME") ?? ""
-        let own = std.sys.Env.var("DOOM_DATA") ?? ""
-        let data = if own.is_empty() { "$home/.local/share/doomscroller" } else { own.clone() }
-        let run = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+        let env = lane.surroundings()
+        let home = given(env, "HOME", "", "")
+        let own = given(env, "DOOM_DATA", "", "")
+        let data = if own.is_empty() { lane.joined(home, "/.local/share/doomscroller", "") } else { own.clone() }
+        let run = given(env, "XDG_RUNTIME_DIR", "", "")
         let beside = if own.is_empty() && !run.is_empty() { run } else { data.clone() }
         let ep = lane.C.epoll(0x80000)
+        let number = given(env, "DOOM_PORT", PORT, "")
+        if lane.number(number).is_none() { number = PORT }
         let s = Server {
-            now: lane.us(), ep, data, sock: "$beside/doom.sock"
-            t3: std.sys.Env.var("T3CODE_HOME") ?? "$home/.t3"
-            doom: std.sys.Env.var("DOOM_APP") ?? "$home/.local/bin/doom"
-            number: lane.number(std.sys.Env.var("DOOM_PORT") ?? "") ?? PORT
+            now: lane.us(), ep, data, sock: lane.joined(beside, "/doom.sock", "")
+            t3: given(env, "T3CODE_HOME", home, "/.t3")
+            doom: given(env, "DOOM_APP", home, "/.local/bin/doom")
+            number
             port: lane.Port { ep, name: "doom-remote", hello: "DOOM2", longest: 1000000 }
-            kids: lane.Kids { ep, env }
-            signin: SignIn { picture: std.bytes.Bytes.new() }
+            news: new()
+            signin: SignIn { picture: new() }
+            kids: lane.Kids { ep, environ: env }
         }
-        if std.sys.Env.var("DOOM_BIND") is .Some(ip) {
+        if lane.value_of(s.kids.environ, "DOOM_BIND") is .Some(ip) {
             if !s.door(ip) { lane.log("DOOM_BIND is no address"); return 1 }
             s.find_at = NEVER
         }
@@ -451,18 +478,12 @@ pub fn main() -> u8 {
         if lane.C.listen_at(s.ear, lane.z(beside), 0x180) < 0 { lane.C.close(s.ear); s.ear = -1 } // CREATE | MOVED_TO
         else { lane.C.watch(ep, 1, s.ear, lane.Event { what: lane.IN, fd: s.ear }); () }
         let old = leftovers(s.data)
-        if !old.is_empty() {
-            let words: Vec<str> = ["rm", "-rf", "--"]
-            for o in old { words.push(o.clone()) }
-            s.kids.run(words, .Clearing, false, false, s.now, 60 * lane.SECOND)
-        }
+        if !old.is_empty() { s.kids.go(lane.joined("rm\0-rf\0--\0", old, ""), .Clearing, false, false, s.now, 60 * lane.SECOND) }
         let on = lane.Events { at: [lane.Event {}; 64] }
         while true {
             s.now = lane.us()
-            let left = std.num.min(std.num.max(s.tend() - s.now, 0), 3600 * lane.SECOND)
-            let n = lane.C.wait(ep, mut on, 64, ((left + 999) / 1000).to_i32())
-            s.now = lane.us()
-            for i in 0..std.num.max(n, 0).to_u64() { s.on(on.at[i].fd, on.at[i].what) }
+            let next = s.tend()
+            for i in 0..lane.sleep(ep, next, mut s.now, mut on) { s.on(on.at[i].fd, on.at[i].what) }
         }
         0
     }

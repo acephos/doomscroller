@@ -1,97 +1,109 @@
 /// What is known while the window doesn't run: its settings and accounts, from the files it keeps in `$DOOM_DATA`.
 namespace remote
 
-struct Account { ig: bool, dir: str, handle: str, on: bool }
+struct Account { ig: bool, on: bool, dir: str, handle: str }
 
-fn accounts(data: str) -> Vec<Account> needs { lane.C } {
+/// A file of the window's folder, "" when it isn't there.
+@inline(never) fn kept(data: str, name: str) -> str needs { lane.C } { lane.slurp(lane.joined(data, "/", name)) ?? "" }
+@inline(never) fn is_there(data: str, name: str) -> bool needs { lane.C } { !lane.real(lane.joined(data, "/", name)).is_empty() }
+const LIST: str = "accounts.json"
+const SET: str = "settings.json"
+
+@inline(never) fn accounts(data: str) -> Vec<Account> needs { lane.C } {
     let out: Vec<Account> = []
-    if lane.slurp("$data/accounts.json") is .Some(file) {
-        let b: [u8] = file
-        let list = lane.whole(b)
-        let from: u64 = 0
-        while lane.next_entry(list, mut from) is .Some(e) {
-            let a = list[e.v0..e.v1]
-            out.push(Account {
-                ig: lane.inside(lane.field(a, "source")) == b"Instagram"
-                dir: std.text.from_utf8_slice(lane.inside(lane.field(a, "dir"))) ?? ""
-                handle: std.text.from_utf8_slice(lane.inside(lane.field(a, "handle"))) ?? ""
-                on: lane.is_true(lane.field(a, "on"))
-            })
-        }
-        if list.len() > 0 { return out }
+    let file = kept(data, LIST)
+    let list = lane.whole(file)
+    let from: u64 = 0
+    while lane.next_entry(list, mut from) is .Some(e) {
+        let a = list[e.v0..e.v1]
+        out.push(Account {
+            ig: lane.inside(lane.field(a, "source")) == b"Instagram"
+            on: lane.is_true(lane.field(a, "on"))
+            dir: lane.text(lane.inside(lane.field(a, "dir")))
+            handle: lane.text(lane.inside(lane.field(a, "handle")))
+        })
     }
+    if list.len() > 0 { return out }
     // From before there was that file.
-    for dir in ["browser", "browser-spare"] {
-        if lane.real("$data/$dir").is_empty() { continue }
-        for ig in [false, true] { out.push(Account { ig, dir: dir.clone(), handle: "", on: dir == "browser" }) }
+    for spare in [false, true] {
+        let dir = if spare { "browser-spare" } else { "browser" }
+        if !is_there(data, dir) { continue }
+        for ig in [false, true] { out.push(Account { ig, on: !spare, dir: dir.clone(), handle: "" }) }
     }
     out
 }
 
 /// Another account of a site is the one in use from now on.
-fn choose(data: str, ig: bool, dir: str) needs { lane.C } {
+@inline(never) fn choose(data: str, ig: bool, dir: [u8]) needs { lane.C } {
     let all = accounts(data)
-    let changed = lane.real("$data/accounts.json").is_empty()
+    let changed = !is_there(data, LIST)
     for a in mut all {
-        if a.ig != ig { continue }
-        if a.on != (a.dir == dir) { a.on = a.dir == dir; changed = true }
+        let on = std.bytes.eq(a.dir, dir)
+        if a.ig == ig && a.on != on { a.on = on; changed = true }
     }
     if !changed { return }
-    let out = std.bytes.Bytes.new()
+    let out = new()
+    lane.put(mut out, "[")
     for a in all {
-        lane.add(mut out, if out.is_empty() { "[" } else { "," }, "\n  {\n    \"source\": \"", if a.ig { "Instagram" } else { "X" })
-        lane.add(mut out, "\",\n    \"dir\": \"", a.dir, "\",\n    \"handle\": \"")
-        lane.add(mut out, a.handle, "\",\n    \"on\": ", yes_no(a.on))
-        lane.add(mut out, "\n  }", "", "")
+        lane.comma(mut out)
+        lane.add(mut out, "\n  {\n    \"source\": \"", if a.ig { "Instagram" } else { "X" }, "\",\n    \"dir\": \"")
+        lane.add(mut out, a.dir, "\",\n    \"handle\": \"", a.handle)
+        lane.add(mut out, "\",\n    \"on\": ", yes_no(a.on), "\n  }")
     }
-    lane.add(mut out, if out.is_empty() { "[]" } else { "\n]" }, "", "")
-    lane.replace("$data/accounts.json", out.to_str() ?? "[]")
+    lane.put(mut out, if all.is_empty() { "]" } else { "\n]" })
+    lane.replace(lane.joined(data, "/", LIST), lane.text(out))
 }
 
-fn yes_no(on: bool) -> str { if on { "true" } else { "false" } }
+fn yes_no(on: bool) -> view str { if on { "true" } else { "false" } }
 
-/// Folders of sign-ins that never came to an end: only those no account names, and only when the list can be read.
-fn leftovers(data: str) -> Vec<str> needs { lane.C } {
-    let out: Vec<str> = []
-    let file = lane.slurp("$data/accounts.json") ?? ""
+/// Folders of sign-ins that never came to an end, each closed by a zero: only those no account names, and only when the
+/// list can be read.
+@inline(never) fn leftovers(data: str) -> std.bytes.Bytes needs { lane.C } {
+    let out = new()
+    let file = kept(data, LIST)
     if lane.whole(file).len() == 0 { return out }
     let all = accounts(data)
     for name in lane.names_in(data) {
-        if !name.starts_with("browser-") || lane.number(name[8..name.len()]).is_none() { continue }
-        let used = false
+        if !lane.begins(name, "browser-") { continue }
+        let b: [u8] = name
+        let used = lane.number(b[8..b.len()]).is_none()
         for a in all { if a.dir == name { used = true } }
-        if !used { out.push("$data/$name") }
+        if !used { lane.add(mut out, data, "/", name); lane.put(mut out, "\0") }
     }
     out
 }
 
 /// A setting that is on until the file says it is off.
-fn setting(set: [u8], name: str) -> bool { let v = lane.field(set, name); v.len() == 0 || lane.is_true(v) }
+@inline(never) fn setting(set: [u8], name: [u8]) -> view str { let v = lane.field(set, name); yes_no(v.len() == 0 || lane.is_true(v)) }
 
 /// The answer to a command while the window doesn't run: its state as it will come back. `x` and `ig` still choose.
-fn asleep(data: str, command: str) -> str needs { lane.C } {
-    let file = lane.slurp("$data/settings.json") ?? ""
+@inline(never) fn asleep(data: str, command: [u8]) -> std.bytes.Bytes needs { lane.C } {
+    let file = kept(data, SET)
     let set = lane.whole(file)
     let ig = lane.inside(lane.field(set, "source")) == b"Instagram"
-    let (auto, muted) = (yes_no(setting(set, "auto")), yes_no(setting(set, "muted")))
+    let (auto, muted) = (setting(set, "auto"), setting(set, "muted"))
     let speed = if lane.field(set, "speed").len() == 0 { 2 } else { lane.count(lane.field(set, "speed")) }
-    if (command == "x" && ig) || (command == "ig" && !ig) {
+    let out = new()
+    if (ig && command == b"x") || (!ig && command == b"ig") {
         ig = !ig
-        let new = std.bytes.Bytes.new()
-        lane.add(mut new, "{\"source\":\"", if ig { "Instagram" } else { "X" }, "\",\"auto\":")
-        lane.add(mut new, auto, ",\"speed\":", "$speed")
-        lane.add(mut new, ",\"muted\":", muted, ",\"ahead\":")
-        lane.add(mut new, yes_no(setting(set, "ahead")), "}", "")
-        lane.replace("$data/settings.json", new.to_str() ?? "")
+        lane.add(mut out, "{\"source\":\"", if ig { "Instagram" } else { "X" }, "\"")
+        lane.add(mut out, ",\"auto\":", auto, ",\"speed\":")
+        lane.put_number(mut out, speed)
+        lane.add(mut out, ",\"muted\":", muted, ",\"ahead\":")
+        lane.add(mut out, setting(set, "ahead"), "}", "")
+        lane.replace(lane.joined(data, "/", SET), lane.text(out))
+        out.clear()
     }
-    let out = std.bytes.Bytes.new()
+    lane.put(mut out, "{\"accounts\":[")
     for a in accounts(data) {
-        lane.add(mut out, if out.is_empty() { "{\"accounts\":[" } else { "," }, "{\"dir\":\"", a.dir)
-        lane.add(mut out, "\",\"name\":\"", if a.handle.is_empty() { "Name not read yet" } else { "@" }, a.handle)
-        lane.add(mut out, "\",\"on\":", yes_no(a.on), if a.ig { ",\"source\":\"ig\"}" } else { ",\"source\":\"x\"}" })
+        lane.comma(mut out)
+        lane.add(mut out, "{\"dir\":\"", a.dir, "\",\"name\":\"")
+        lane.add(mut out, if a.handle.is_empty() { "Name not read yet" } else { "@" }, a.handle, "\",\"on\":")
+        lane.add(mut out, yes_no(a.on), if a.ig { ",\"source\":\"ig\"}" } else { ",\"source\":\"x\"}" }, "")
     }
-    lane.add(mut out, if out.is_empty() { "{\"accounts\":[" } else { "" }, "],\"auto\":", auto)
-    lane.add(mut out, ",\"muted\":", muted, if ig { ",\"open\":false,\"source\":\"ig\",\"speed\":" } else { ",\"open\":false,\"source\":\"x\",\"speed\":" })
-    lane.add(mut out, "${speed + 1}", "}", "")
-    out.to_str() ?? ""
+    lane.add(mut out, "],\"auto\":", auto, ",\"muted\":")
+    lane.add(mut out, muted, if ig { ",\"open\":false,\"source\":\"ig\",\"speed\":" } else { ",\"open\":false,\"source\":\"x\",\"speed\":" }, "")
+    lane.put_number(mut out, speed + 1)
+    lane.put(mut out, "}")
+    out
 }

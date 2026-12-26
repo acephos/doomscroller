@@ -228,7 +228,7 @@ def datagrams_only_once_and_in_order(s):
 
 @case
 def what_is_lost_comes_again(s):
-    p = Phone(s); until(lambda: p.states()); p.read(); p.dgrams.clear(); before = time.monotonic(); s.w.say(status(501)); until(lambda: p.read() or [d for d in p.dgrams if '"o":501' in d])
+    p = Phone(s); until(lambda: p.states()); p.read(); p.dgrams.clear(); before = time.monotonic(); v = json.loads(s.w.state); v.update(heard=501, paused=not v["paused"]); s.w.say(json.dumps(v)); until(lambda: p.read() or [d for d in p.dgrams if '"o":501' in d])
     time.sleep(.2); p.read(); again = [d for d in p.dgrams if '"o":501' in d]; assert len(again) >= 2, "not said again"
     p.u.send(f"{p.head} {p.heard}\n".encode()); time.sleep(.05); p.read(); p.dgrams.clear(); time.sleep(.6); p.read(); assert not p.dgrams, "still said after it was heard"
 
