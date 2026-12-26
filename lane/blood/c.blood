@@ -52,7 +52,7 @@ pub shareable extern service C {
     fn watch(ep: i32, op: i32, fd: i32, event: Event) -> i32 = "epoll_ctl"
     fn wait(ep: i32, mut on: Events, most: i32, ms: i32) -> i32 = "epoll_wait"
 
-    fn pidfd(pid: i32, flags: u32) -> i32 = "pidfd_open"
+    fn pidfd(what: i64, pid: i32, flags: u32) -> i64 = "syscall" // 434, pidfd_open: not every C library has it by name
     fn waitpid(pid: i32, mut status: Int, options: i32) -> i32 = "waitpid"
     fn kill(pid: i32, signal: i32) -> i32 = "kill"
     fn actions(mut a: Actions) -> i32 = "posix_spawn_file_actions_init"
@@ -60,6 +60,7 @@ pub shareable extern service C {
     fn action_open(mut a: Actions, fd: i32, @ptr path: [u8], flags: i32, mode: u32) -> i32 = "posix_spawn_file_actions_addopen"
     fn actions_end(mut a: Actions) -> i32 = "posix_spawn_file_actions_destroy"
     fn spawn(mut pid: Int, @ptr path: [u8], a: Actions, attributes: u64, @ptr argv: [u64], @ptr envp: [u64]) -> i32 = "posix_spawnp"
+    fn place(@ptr of: [u8], first: i32, n: u64) -> u64 = "memchr" // where C finds this, as a number
 }
 
 pub const READ: i32 = 0x80000 // O_RDONLY | O_CLOEXEC
@@ -74,7 +75,7 @@ pub const SECOND: i64 = 1000000
 pub const NEVER: i64 = 9000000000000000000
 
 /// `s` the way C wants its text: closed by a zero.
-pub fn z(s: str) -> str { "$s\0" }
+pub fn z(s: str) -> str { joined(s, "\0", "") }
 
 /// On the clock that only moves forward.
 pub fn us() -> i64 needs { C } {
@@ -90,9 +91,29 @@ pub fn unix() -> u64 needs { C } {
     t.s.to_u64()
 }
 
-pub fn log(line: str) needs { C } { C.write(2, "$line\n"); () }
+pub fn log(line: [u8]) needs { C } { note(line, "", "", "") }
+
+/// Several pieces as one line of the log.
+@inline(never) pub fn note(a: [u8], b: [u8], c: [u8], d: [u8]) needs { C } {
+    let out = std.bytes.Bytes.new()
+    add(mut out, a, b, c)
+    add(mut out, d, "\n", "")
+    C.write(2, out)
+    ()
+}
 
 pub fn yes(fd: i32, level: i32, name: i32) needs { C } { C.set(fd, level, name, Int { v: 1 }, 4); () }
+
+/// Waits until something happens, or until `next`. How much did, and the time then in `now`.
+@inline(never) pub fn sleep(ep: i32, next: i64, mut now: i64, mut on: Events) -> u64 needs { C } {
+    let left = std.num.clamp(next - us(), 0, 3600 * SECOND)
+    let n = C.wait(ep, mut on, 64, ((left + 999) / 1000).to_i32())
+    now = us()
+    std.num.max(n, 0).to_u64()
+}
+
+/// The words this program was given besides its arguments, like NAME=VALUE, each closed by a zero.
+pub fn surroundings() -> str needs { C } { slurp("/proc/self/environ") ?? "" }
 
 /// Everything in a small file.
 pub fn slurp(path: str) -> Option<str> needs { C } {
@@ -102,7 +123,7 @@ pub fn slurp(path: str) -> Option<str> needs { C } {
     let buf: [u8; 4096] = [0; 4096]
     let n = C.read(fd, mut buf)
     while n > 0 && all.len() < 4000000 {
-        all.push_bytes(buf[0..n.to_u64()])
+        put(mut all, buf[0..n.to_u64()])
         n = C.read(fd, mut buf)
     }
     C.close(fd)
@@ -112,7 +133,7 @@ pub fn slurp(path: str) -> Option<str> needs { C } {
 
 /// Puts a new file in the place of the one at `path`, whole or not at all.
 pub fn replace(path: str, words: str) needs { C } {
-    let beside = "$path.tmp"
+    let beside = joined(path, ".tmp", "")
     let fd = C.open(z(beside), 0x80241, 0x1A4) // O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644
     if fd < 0 { return }
     let b: [u8] = words
@@ -185,22 +206,38 @@ pub fn stay_in_memory() needs { C } { C.keep(5); () }
 /// Starts a program that reads from us and writes to us through one socket, or only writes. `quiet` drops what it says
 /// on its error line.
 pub fn start(words: Vec<str>, env: Vec<str>, end: i32, reads: bool, quiet: bool, mut pid: Int) -> bool needs { C } {
+    begin(in_one(words), in_one(env), end, reads, quiet, mut pid)
+}
+
+/// The words in one piece, each closed by a zero.
+fn in_one(words: Vec<str>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for w in words { add(mut out, w, "\0", "") }
+    out
+}
+
+/// The same with the words in one piece, each closed by a zero.
+@inline(never) pub fn begin(words: [u8], env: [u8], end: i32, reads: bool, quiet: bool, mut pid: Int) -> bool needs { C } {
     let a = Actions { w: [0; 12] }
     C.actions(mut a)
     if reads { C.action_dup(mut a, end, 0) } else { C.action_open(mut a, 0, "/dev/null\0", 0, 0) }
     C.action_dup(mut a, end, 1)
     if quiet { C.action_open(mut a, 2, "/dev/null\0", 1, 0); () }
-    let ok = provide { std.mem.Arena } {
-        try {
-            let argv: Vec<u64> = []
-            let envp: Vec<u64> = []
-            for w in words { argv.push(std.ffi.CStr.from_str(w)?.as_ptr()) }
-            for e in env { envp.push(std.ffi.CStr.from_str(e)?.as_ptr()) }
-            argv.push(0)
-            envp.push(0)
-            C.spawn(mut pid, z(words[0]), a, 0, argv, envp) == 0
-        } catch { std.Malformed { .. } => false }
-    }
+    let argv: Vec<u64> = []
+    let envp: Vec<u64> = []
+    let ok = pointers(words, mut argv) && pointers(env, mut envp) && C.spawn(mut pid, words, a, 0, argv, envp) == 0
     C.actions_end(mut a)
     ok
+}
+
+/// Where C finds each of the words, and 0 behind the last. They stay there while the caller holds `words` and leaves it
+/// as it is, which `begin` does until the program has started. False for words C would read past the end of.
+@inline(never) fn pointers(words: [u8], mut out: Vec<u64>) -> bool needs { C } {
+    if words.len() == 0 { out.push(0); return true }
+    if words[words.len() - 1] != 0 { return false }
+    let from = C.place(words, words[0].to_i32(), 1)
+    let at: u64 = 0
+    while at < words.len() { out.push(from + at); part(words, mut at, 0) }
+    out.push(0)
+    true
 }

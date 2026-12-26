@@ -16,7 +16,8 @@ pub const SLOWEST: i64 = 250000
 pub const AWAY: i64 = 7000000 // an app in front asks for a sign of life every 2 s; one that stopped has left the screen
 pub const OLD: i64 = 3000000 // a line this old is left to TCP
 
-pub struct Said { n: u64, at: i64, words: str }
+/// A line that is kept: its number, when it was said, and how long it is as `#NUMBER words`, with its end.
+@derive(Copy) pub struct Said { n: u64, at: i64, size: u64, words: u64 }
 
 pub struct Lane {
     head: str = "" // SESSION.CONNECTION, once the phone has named it
@@ -25,13 +26,15 @@ pub struct Lane {
     peer: Address = Address {}
     last: u64 = 0 // the last number we gave
     said: Vec<Said> = []
+    lines: std.bytes.Bytes = std.bytes.Bytes.new() // those lines, one behind the other, as they go out
     wait: i64 = AGAIN
     at: i64 = 0 // when to send again, 0 when nothing waits
     seen: i64 = 0 // when its last datagram came
+    owes: bool = false // it has not said yet that this one is here
 }
 
 /// `#12 next` as 12 and where "next" begins.
-pub fn numbered(line: [u8]) -> Option<(u64, u64)> {
+@overflow(wrap) @inline(never) pub fn numbered(line: [u8]) -> Option<(u64, u64)> {
     if line.len() < 3 || line[0] != '#' { return .None }
     let i: u64 = 1
     let n: u64 = 0
@@ -41,17 +44,25 @@ pub fn numbered(line: [u8]) -> Option<(u64, u64)> {
 }
 
 /// SESSION, from SESSION.CONNECTION.
-pub fn session(head: str) -> str { if split(head, ".") is .Some((name, _)) { name.clone() } else { "" } }
+pub fn session(head: [u8]) -> [u8] from { head } {
+    let at: u64 = 0
+    let name = part(head, mut at, '.')
+    if at > head.len() { head[0..0] } else { name }
+}
 
 /// Whether a line can go as a datagram.
-pub fn fits(line: str) -> bool { line.len() + 80 <= ROOM }
+pub fn fits(line: [u8]) -> bool { line.len() + 80 <= ROOM }
 
 /// Numbers a line, and keeps it if it can go as a datagram.
-pub fn Lane.add(mut l: Lane, line: str, now: i64) -> u64 {
+@inline(never) pub fn Lane.add(mut l: Lane, line: [u8], now: i64) -> u64 {
     l.last += 1
     if !fits(line) { return l.last }
-    l.said.push(Said { n: l.last, at: now, words: line.clone() })
-    if l.said.len() > KEPT { try { l.said.remove(0)?; () } catch { _ => () } }
+    let before = l.lines.len()
+    put(mut l.lines, "#")
+    put_number(mut l.lines, l.last)
+    add(mut l.lines, " ", line, "\n")
+    l.said.push(Said { n: l.last, at: now, size: l.lines.len() - before, words: line.len() })
+    if l.said.len() > KEPT { l.forget(1) }
     l.wait = AGAIN
     l.at = now + AGAIN
     l.last
@@ -61,24 +72,44 @@ pub fn Lane.add(mut l: Lane, line: str, now: i64) -> u64 {
 /// network without them.
 pub fn Lane.looked_at(l: Lane, now: i64) -> bool { l.peer.port == 0 || now - l.seen < AWAY }
 
-pub fn Lane.heard(mut l: Lane, upto: u64) { l.said.retain { s => s.n > upto } }
+/// Drops the oldest `n` lines.
+@inline(never) fn Lane.forget(mut l: Lane, n: u64) {
+    let size: u64 = 0
+    for i in 0..n { size += l.said[i].size }
+    l.said.drop_front(n)
+    consume(mut l.lines, size)
+}
 
-/// The lines the phone may not have, oldest first. Where a number is missing, only TCP brings that one; the phone takes
-/// the ones behind it once it has it.
-pub fn Lane.datagrams(l: Lane) -> Vec<str> {
-    let out: Vec<str> = []
-    let now = ""
-    for s in l.said {
-        if now.is_empty() || now.len() + s.words.len() + 24 > ROOM {
-            if !now.is_empty() { out.push(now.clone()) }
-            now = ""
-            if out.len() == MOST { break }
-            now = "${l.head} ${l.done}\n"
-        }
-        now.push("#${s.n} ${s.words}\n")
+pub fn Lane.heard(mut l: Lane, upto: u64) {
+    let n: u64 = 0
+    while n < l.said.len() && l.said[n].n <= upto { n += 1 }
+    if n > 0 { l.forget(n) }
+}
+
+/// What every datagram begins with.
+fn Lane.opening(l: Lane, mut out: std.bytes.Bytes) {
+    out.clear()
+    add(mut out, l.head, " ", "")
+    put_number(mut out, l.done)
+    put(mut out, "\n")
+}
+
+/// Writes the next datagram of lines the phone may not have, oldest first: from line `i`, which begins at `from`. False
+/// when there are no more. Where a number is missing, only TCP brings that one; the phone takes the ones behind it once
+/// it has it.
+@inline(never) pub fn Lane.next_datagram(l: Lane, mut i: u64, mut from: u64, mut out: std.bytes.Bytes) -> bool {
+    if i >= l.said.len() { return false }
+    l.opening(mut out)
+    let upto = from
+    let first = true
+    while i < l.said.len() && (first || out.len() + (upto - from) + l.said[i].words + 24 <= ROOM) {
+        upto += l.said[i].size
+        i += 1
+        first = false
     }
-    if !now.is_empty() { out.push(now) }
-    out
+    put(mut out, l.lines.view_range(from, upto))
+    from = upto
+    true
 }
 
 /// Whether it is time to send again. The waits grow, so a dead link isn't flooded.
@@ -90,8 +121,12 @@ pub fn Lane.due(mut l: Lane, now: i64) -> bool {
     true
 }
 
-pub fn Lane.send(l: Lane, udp: i32, only_heard: bool) needs { C } {
+/// Every datagram says how far we have heard, so one with lines answers too.
+@inline(never) pub fn Lane.send(mut l: Lane, udp: i32, only_heard: bool) needs { C } {
     if udp < 0 || l.head.is_empty() || l.peer.port == 0 { return }
-    if only_heard { C.send_to(udp, "${l.head} ${l.done}\n", QUIETLY, l.peer, 16); return }
-    for d in l.datagrams() { C.send_to(udp, d, QUIETLY, l.peer, 16); () }
+    l.owes = l.owes && !only_heard && l.said.is_empty()
+    let out = std.bytes.Bytes.new()
+    if only_heard { l.opening(mut out); C.send_to(udp, out, QUIETLY, l.peer, 16); return }
+    let (i, from) = (0u64, 0u64)
+    for _ in 0..MOST { if !l.next_datagram(mut i, mut from, mut out) { break }; C.send_to(udp, out, QUIETLY, l.peer, 16); () }
 }

@@ -57,13 +57,12 @@ pub struct Port<T> {
     conns: Vec<Conn<T>> = []
     gone: Vec<Conn<T>> = [] // ended since the server last looked
     inbox: Vec<News> = []
-    owed: Vec<u64> = [] // phones to tell that their datagrams are here, once those have taken effect
     left: Vec<Left> = []
     count: u64 = 0
     room: Vec<u8> = new_room()
 }
 
-pub fn Conn.end<T>(mut c: Conn<T>) needs { C } {
+@inline(never) pub fn Conn.end<T>(mut c: Conn<T>) needs { C } {
     if c.over { return }
     c.over = true
     C.shutdown(c.fd, 2)
@@ -73,43 +72,43 @@ pub fn Conn.end<T>(mut c: Conn<T>) needs { C } {
 }
 
 /// Says something to a phone. Without numbers before it has named its line, with them after.
-pub fn Conn.say<T>(mut c: Conn<T>, line: str, now: i64) needs { C } {
+@inline(never) pub fn Conn.say<T>(mut c: Conn<T>, line: [u8], now: i64) needs { C } {
     if c.over { return }
     if !c.lane.head.is_empty() {
         let n = c.lane.add(line, now)
         if fits(line) { c.lane.send(c.udp, false) }
         c.number(n)
     }
-    c.out.push_str(line)
-    c.out.push_byte('\n')
+    add(mut c.out, line, "\n", "")
     c.flush(now)
 }
 
 /// A line with bytes behind it, which only TCP carries.
-pub fn Conn.say_with<T>(mut c: Conn<T>, line: str, bytes: [u8], now: i64) needs { C } {
+@inline(never) pub fn Conn.say_with<T>(mut c: Conn<T>, line: [u8], bytes: [u8], now: i64) needs { C } {
     if c.over { return }
     if !c.lane.head.is_empty() { c.lane.last += 1; let n = c.lane.last; c.number(n) }
-    c.out.push_str(line)
-    c.out.push_byte('\n')
-    c.out.push_bytes(bytes)
+    add(mut c.out, line, "\n", bytes)
     c.flush(now)
 }
 
 fn Conn.number<T>(mut c: Conn<T>, n: u64) {
-    c.out.push_byte('#')
-    c.out.push_u64(n)
-    c.out.push_byte(' ')
+    put(mut c.out, "#")
+    put_number(mut c.out, n)
+    put(mut c.out, " ")
 }
 
 /// The last thing this connection gets.
-pub fn Conn.respond<T>(mut c: Conn<T>, words: str, now: i64) needs { C } {
+@inline(never) pub fn Conn.respond<T>(mut c: Conn<T>, words: [u8], now: i64) needs { C } {
     c.kind = .Sending
-    c.out.push_str(words)
+    put(mut c.out, words)
     c.flush(now)
 }
 
+/// What `respond` says has `left` bytes of an open file behind it, from where that stands.
+pub fn Conn.send_file<T>(mut c: Conn<T>, file: i32, left: u64) { c.file = file; c.left = left }
+
 /// Sends what the connection takes now. The rest goes when it can take more.
-pub fn Conn.flush<T>(mut c: Conn<T>, now: i64) needs { C } {
+@inline(never) pub fn Conn.flush<T>(mut c: Conn<T>, now: i64) needs { C } {
     if c.over { return }
     let limit = if c.kind == .Sending { STALLED } else { STUCK }
     while true {
@@ -129,7 +128,7 @@ pub fn Conn.flush<T>(mut c: Conn<T>, now: i64) needs { C } {
 }
 
 /// Sends what fits now: how much, 0 for nothing, -1 when nobody is there any more.
-pub fn push(fd: i32, b: [u8]) -> i64 needs { C } {
+@inline(never) pub fn push(fd: i32, b: [u8]) -> i64 needs { C } {
     try { C.send(fd, b, QUIETLY | AT_ONCE)? } catch {
         std.os.Errno { code } => if code == std.os.EAGAIN || code == std.os.EINTR { 0 } else { -1 }
     }
@@ -139,14 +138,14 @@ pub fn push(fd: i32, b: [u8]) -> i64 needs { C } {
 pub fn new_room() -> Vec<u8> { std.Vec.zeroed_u8(16384) }
 
 /// Takes one piece of what has come in, through `room`; `more` when that was full. False when the other side has closed.
-pub fn pull(fd: i32, mut room: Vec<u8>, mut got: std.bytes.Bytes, mut more: bool) -> bool needs { C } {
+@inline(never) pub fn pull(fd: i32, mut room: Vec<u8>, mut got: std.bytes.Bytes, mut more: bool) -> bool needs { C } {
     more = false
     let n: i64 = try { C.recv(fd, mut room, AT_ONCE)? } catch {
         std.os.Errno { code } => return code == std.os.EAGAIN || code == std.os.EINTR
     }
     if n <= 0 { return false }
     more = n.to_u64() == room.len()
-    got.push_bytes(room[0..n.to_u64()])
+    put(mut got, room[0..n.to_u64()])
     true
 }
 
@@ -155,7 +154,7 @@ fn Conn.fill<T>(mut c: Conn<T>) needs { C } {
     let buf: [u8; 65536] = [0; 65536]
     let n = C.read(c.file, mut buf[0..std.num.min(c.left, 65536)])
     if n <= 0 { c.left = 0; return }
-    c.out.push_bytes(buf[0..n.to_u64()])
+    put(mut c.out, buf[0..n.to_u64()])
     c.left -= n.to_u64()
 }
 
@@ -172,33 +171,28 @@ pub fn Conn.watch<T>(mut c: Conn<T>) needs { C } {
 
 /// What the first bytes say, `New` while they could still be either. A phone speaks as soon as it connects, a
 /// browser's `GET` can take a quarter of a second to arrive over Tailscale.
-pub fn kind_of(b: [u8], hello: str) -> Kind {
+@inline(never) pub fn kind_of(b: [u8], hello: [u8]) -> Kind {
     if b.len() == 0 { return .New }
-    if !hello.is_empty() {
+    if hello.len() > 0 {
         // Anything else than the whole of that line is HTTP, or gets no answer.
-        let h: [u8] = hello
         let at: u64 = 0
-        if next_line(b, mut at) is .Some(l) { return if l == h || (l.len() == h.len() + 1 && l[h.len()] == '\r' && l[0..h.len()] == h) { .Deck } else { .Asking } }
-        return if b.len() > h.len() + 1 { .Asking } else { .New }
+        if next_line(b, mut at) is .Some(l) { return if begins(l, hello) && (l.len() == hello.len() || (l.len() == hello.len() + 1 && l[hello.len()] == '\r')) { .Deck } else { .Asking } }
+        return if b.len() > hello.len() + 1 { .Asking } else { .New }
     }
-    let maybe = false
-    for w in ["GET ", "HEAD "] {
-        let same: u64 = 0
-        while same < b.len() && same < w.len() && b[same] == w.byte(same) { same += 1 }
-        if same == w.len() { return .Asking }
-        if same == b.len() { maybe = true }
-    }
-    if maybe { .New } else { .Deck }
+    if begins(b, "GET ") || begins(b, "HEAD ") { .Asking } else if begins("GET ", b) || begins("HEAD ", b) { .New } else { .Deck }
 }
 
 /// Whether a line is the first one of an HTTP request: `POST / HTTP/1.1`.
-pub fn a_request(line: str) -> bool {
-    let words = line.trim().split(" ")
-    if words.len() != 3 || words[0].is_empty() || !words[2].starts_with("HTTP/") || words[2].len() < 6 { return false }
-    let method: [u8] = words[0]
-    for i in 0..method.len() { if method[i] < 'A' || method[i] > 'Z' { return false } }
-    let version: [u8] = words[2]
-    for i in 5..version.len() { if !digit(version[i]) && version[i] != '.' { return false } }
+@inline(never) pub fn a_request(line: [u8]) -> bool {
+    let l = std.bytes.trim_ascii(line)
+    let at: u64 = 0
+    let method = part(l, mut at, ' ')
+    part(l, mut at, ' ')
+    let version = part(l, mut at, ' ')
+    // Three words, no more.
+    if at != l.len() + 1 || method.len() == 0 || version.len() < 6 || !begins(version, "HTTP/") { return false }
+    for c in method { if c < 'A' || c > 'Z' { return false } }
+    for c in version[5..version.len()] { if !digit(c) && c != '.' { return false } }
     true
 }
 
@@ -214,7 +208,12 @@ pub fn whole_request(b: [u8]) -> bool {
 }
 
 pub fn page(status: str, kind: str, body: str, head_only: bool) -> str {
-    "HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n${if head_only { "" } else { body.clone() }}"
+    let out = std.bytes.Bytes.new()
+    add(mut out, "HTTP/1.1 ", status, "\r\nContent-Type: ")
+    add(mut out, kind, "\r\nContent-Length: ", "")
+    put_number(mut out, body.len())
+    add(mut out, "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", if head_only { "" } else { body }, "")
+    out.to_str() ?? ""
 }
 
 // The port
@@ -228,7 +227,7 @@ fn Port.tend_door<T>(mut p: Port<T>, i: u64, now: i64) -> i64 needs { C } {
     yes(fd, 1, 2) // SO_REUSEADDR
     if C.bind(fd, at, 16) != 0 || C.listen(fd, 128) != 0 {
         C.close(fd)
-        log("${p.name} could not listen on ${p.doors[i].name}, trying again")
+        note(p.name, " could not listen on ", p.doors[i].name, ", trying again")
         p.doors[i].try_at = now + 2 * SECOND
         return p.doors[i].try_at
     }
@@ -236,12 +235,12 @@ fn Port.tend_door<T>(mut p: Port<T>, i: u64, now: i64) -> i64 needs { C } {
     if C.bind(udp, at, 16) != 0 {
         C.close(udp)
         udp = -1
-        log("Phones get no datagrams on ${p.doors[i].name}")
+        note("Phones get no datagrams on ", p.doors[i].name, "", "")
     } else { C.watch(p.ep, 1, udp, Event { what: IN, fd: udp }); () }
     C.watch(p.ep, 1, fd, Event { what: IN, fd })
     p.doors[i].fd = fd
     p.doors[i].udp = udp
-    log("${p.name} listening on ${p.doors[i].name}")
+    note(p.name, " listening on ", p.doors[i].name, "")
     NEVER
 }
 
@@ -270,101 +269,107 @@ pub fn Port.on<T>(mut p: Port<T>, fd: i32, what: u32, now: i64, fresh: () -> T) 
 }
 
 fn Port.on_conn<T>(mut p: Port<T>, i: u64, what: u32, now: i64) needs { C } {
-    let kind = p.conns[i].kind
-    if kind == .Sending || kind == .Held {
-        if (what & GONE) != 0 { p.conns[i].end() } else { p.conns[i].flush(now) }
-        return
-    }
-    if (what & OUT) != 0 { p.conns[i].flush(now) }
-    if p.conns[i].over || (what & (IN | GONE)) == 0 { return }
-    let more = false
-    let open = pull(p.conns[i].fd, mut p.room, mut p.conns[i].got, mut more)
-    if p.conns[i].kind == .Deck { p.conns[i].quiet = now + p.conns[i].patience }
-    if p.conns[i].kind == .New && kind_of(p.conns[i].got, p.hello) != .New { p.settle(i, now) }
-    if p.conns[i].kind == .Asking && whole_request(p.conns[i].got) { p.ask(i); return }
-    if p.conns[i].kind == .Deck { p.read_lines(i) }
+    let open = true
+    if !p.conns[i].hear(what, now, p.hello, mut p.room, mut p.inbox, mut open) { return }
+    while p.conns[i].read_lines(mut p.inbox) is .Some(head) { p.name_line(i, head) }
     if !open || p.conns[i].got.len() > p.longest { p.conns[i].end() }
 }
 
-/// It is known what this connection is.
-fn Port.settle<T>(mut p: Port<T>, i: u64, now: i64) needs { C } {
-    p.conns[i].kind = kind_of(p.conns[i].got, p.hello)
-    if p.conns[i].kind == .Asking { p.conns[i].quiet = now + FIRST_WORDS; return }
-    if p.conns[i].kind == .New && !p.hello.is_empty() { p.conns[i].end(); return }
-    p.conns[i].kind = .Deck // also one that has said nothing for long
-    p.conns[i].quiet = now + SILENT
-    if !p.hello.is_empty() {
-        let at: u64 = 0
-        next_line(p.conns[i].got, mut at)
-        consume(mut p.conns[i].got, at)
-        p.conns[i].untold = false
+/// Takes in what has come. False when nothing follows from it.
+@inline(never) fn Conn.hear<T>(mut c: Conn<T>, what: u32, now: i64, hello: str, mut room: Vec<u8>, mut inbox: Vec<News>, mut open: bool) -> bool needs { C } {
+    if c.kind == .Sending || c.kind == .Held {
+        if (what & GONE) != 0 { c.end() } else { c.flush(now) }
+        return false
     }
-    p.inbox.push(News { conn: p.conns[i].id, what: .Joined })
+    if (what & OUT) != 0 { c.flush(now) }
+    if c.over || (what & (IN | GONE)) == 0 { return false }
+    let more = false
+    open = pull(c.fd, mut room, mut c.got, mut more)
+    if c.kind == .Deck { c.quiet = now + c.patience }
+    if c.kind == .New && kind_of(c.got, hello) != .New { c.settle(hello, now, mut inbox) }
+    if c.kind == .Asking && whole_request(c.got) { c.ask(mut inbox); return false }
+    true
 }
 
-fn Port.ask<T>(mut p: Port<T>, i: u64) needs { C } {
-    p.conns[i].kind = .Held
-    p.conns[i].quiet = NEVER
-    p.conns[i].watch()
-    p.inbox.push(News { conn: p.conns[i].id, what: .Request, line: std.text.from_utf8_lossy(p.conns[i].got) })
+/// It is known what this connection is.
+@inline(never) fn Conn.settle<T>(mut c: Conn<T>, hello: str, now: i64, mut inbox: Vec<News>) needs { C } {
+    c.kind = kind_of(c.got, hello)
+    if c.kind == .Asking { c.quiet = now + FIRST_WORDS; return }
+    if c.kind == .New && !hello.is_empty() { c.end(); return }
+    c.kind = .Deck // also one that has said nothing for long
+    c.quiet = now + SILENT
+    if !hello.is_empty() {
+        let at: u64 = 0
+        next_line(c.got, mut at)
+        consume(mut c.got, at)
+        c.untold = false
+    }
+    inbox.push(News { conn: c.id, what: .Joined })
 }
 
-fn Port.read_lines<T>(mut p: Port<T>, i: u64) needs { C } {
-    let got = std.mem.replace(mut p.conns[i].got, move std.bytes.Bytes.new())
+@inline(never) fn Conn.ask<T>(mut c: Conn<T>, mut inbox: Vec<News>) needs { C } {
+    c.kind = .Held
+    c.quiet = NEVER
+    c.watch()
+    inbox.push(News { conn: c.id, what: .Request, line: sound(c.got) })
+}
+
+/// Reads its lines. Stops at one that names the phone's line, and gives that name: another connection may have it.
+@inline(never) fn Conn.read_lines<T>(mut c: Conn<T>, mut inbox: Vec<News>) -> Option<str> needs { C } {
+    if c.over || c.kind != .Deck { return .None }
+    let got = std.mem.replace(mut c.got, move std.bytes.Bytes.new())
     let at: u64 = 0
-    while next_line(got, mut at) is .Some(l) {
-        let line = std.text.from_utf8_slice(l) catch { _ => { p.conns[i].end(); return } }
+    let head: Option<str> = .None
+    while head.is_none() && next_line(got, mut at) is .Some(l) {
         // A web page can make a browser send lines of its own here, but only below a request line.
         // Later lines are the owner's words, and may hold anything.
-        if p.conns[i].untold && a_request(line) { p.conns[i].end(); return }
-        p.conns[i].untold = false
-        p.take(i, line.trim())
-        if p.conns[i].over { return }
+        if !is_utf8(l) || (c.untold && a_request(l)) { c.end(); return .None }
+        c.untold = false
+        let line = std.bytes.trim_ascii(l)
+        if begins(line, "lane ") { head = .Some(text(rest(line, 5))); continue }
+        if !c.lane.head.is_empty() && numbered(line) is .Some((n, from)) {
+            // A connection's first line over TCP is the oldest the phone still has. When that is not the next one here,
+            // this computer was started anew or forgot the phone, and counts from there.
+            if !c.lane.begun {
+                c.lane.begun = true
+                if n > c.lane.done + 1 { c.lane.done = n - 1 }
+            }
+            c.happen(n, line[from..line.len()], mut inbox)
+        } else { inbox.push(News { conn: c.id, what: .Line, line: text(line) }) }
     }
     consume(mut got, at)
-    p.conns[i].got = got
-}
-
-/// One line that came over TCP.
-fn Port.take<T>(mut p: Port<T>, i: u64, line: str) needs { C } {
-    if line.starts_with("lane ") { p.name_line(i, line[5..line.len()].trim()); return }
-    if !p.conns[i].lane.head.is_empty() && numbered(line) is .Some((n, from)) {
-        // A connection's first line over TCP is the oldest the phone still has. When that is not the next one here,
-        // this computer was started anew or forgot the phone, and counts from there.
-        if !p.conns[i].lane.begun {
-            p.conns[i].lane.begun = true
-            if n > p.conns[i].lane.done + 1 { p.conns[i].lane.done = n - 1 }
-        }
-        p.happen(i, n, line[from..line.len()].clone())
-        return
-    }
-    p.inbox.push(News { conn: p.conns[i].id, what: .Line, line: line.clone() })
+    c.got = got
+    head
 }
 
 /// A phone names its line. When it had another before, this one goes on where that was.
-fn Port.name_line<T>(mut p: Port<T>, i: u64, head: str) needs { C } {
+@inline(never) fn Port.name_line<T>(mut p: Port<T>, i: u64, head: str) needs { C } {
     let name = session(head)
     let udp = p.conns[i].udp
-    if udp < 0 || name.is_empty() || head.len() > 48 || !p.conns[i].lane.head.is_empty() { return }
+    if udp < 0 || name.len() == 0 || head.len() > 48 || !p.conns[i].lane.head.is_empty() { return }
     let done: u64 = 0
-    for l in p.left { if l.session == name && l.udp == udp { done = std.num.max(done, l.done) } }
+    for l in p.left { if l.udp == udp && std.bytes.eq(l.session, name) { done = std.num.max(done, l.done) } }
     for c in mut p.conns {
-        if c.udp == udp && c.lane.head != "" && session(c.lane.head) == name {
+        if c.udp == udp && !c.lane.head.is_empty() && std.bytes.eq(session(c.lane.head), name) {
             done = std.num.max(done, c.lane.done)
             c.end() // nothing more may happen by way of the connection this one takes over from
         }
     }
-    p.conns[i].out.push_str("lane\n")
-    p.conns[i].lane.head = head.clone()
-    p.conns[i].lane.done = done
+    p.conns[i].named(head, done)
+}
+
+fn Conn.named<T>(mut c: Conn<T>, head: str, done: u64) {
+    put(mut c.out, "lane\n")
+    c.lane.head = head.clone()
+    c.lane.done = done
 }
 
 /// Message `n` came in, over TCP or as a datagram: it happens when it is the next one.
-fn Port.happen<T>(mut p: Port<T>, i: u64, n: u64, line: str) {
-    if p.conns[i].over || n != p.conns[i].lane.done + 1 { return }
-    p.conns[i].lane.done = n
+@inline(never) fn Conn.happen<T>(mut c: Conn<T>, n: u64, line: [u8], mut inbox: Vec<News>) {
+    if c.over || n != c.lane.done + 1 { return }
+    c.lane.done = n
     // An empty line stands for one that came too late to matter.
-    if !line.is_empty() { p.inbox.push(News { conn: p.conns[i].id, what: .Line, line: line.clone() }) }
+    if line.len() > 0 { inbox.push(News { conn: c.id, what: .Line, line: text(line) }) }
 }
 
 /// Takes one datagram. When there are more, the loop is back here at once: what this one asks comes first.
@@ -381,62 +386,75 @@ fn Port.on_datagram<T>(mut p: Port<T>, udp: i32, now: i64) needs { C } {
 fn Port.read_datagram<T>(mut p: Port<T>, udp: i32, from: Address, b: [u8], now: i64) {
     let at: u64 = 0
     let .Some(first) = next_line(b, mut at) else { return }
-    let words = (std.text.from_utf8_slice(first) ?? "").split(" ")
-    if words.len() < 2 { return }
-    let .Some(heard) = number(words[1]) else { return }
-    for i in 0..p.conns.len() {
-        if p.conns[i].over || p.conns[i].udp != udp || p.conns[i].lane.head != words[0] { continue }
-        p.conns[i].lane.peer = from
-        p.conns[i].lane.seen = now
-        p.conns[i].lane.heard(heard)
-        let any = words.len() > 2 && words[2] == "?"
+    if !is_utf8(first) { return }
+    let w: u64 = 0
+    let head = part(first, mut w, ' ')
+    let .Some(heard) = number(part(first, mut w, ' ')) else { return }
+    if head.len() == 0 { return }
+    for c in mut p.conns {
+        if c.over || c.udp != udp || !std.bytes.eq(c.lane.head, head) { continue }
+        c.lane.peer = from
+        c.lane.seen = now
+        c.lane.heard(heard)
+        let any = std.bytes.eq(part(first, mut w, ' '), "?")
         while next_line(b, mut at) is .Some(l) {
             let .Some((k, begins)) = numbered(l) else { continue }
             any = true
-            p.happen(i, k, std.text.from_utf8_slice(l[begins..l.len()]) ?? "")
+            let line = l[begins..l.len()]
+            c.happen(k, if is_utf8(line) { line } else { "" }, mut p.inbox)
         }
-        if any { p.owed.push(p.conns[i].id) }
+        c.lane.owes = c.lane.owes || any
         return
     }
 }
 
-/// Says to phones that their datagrams are here. For when what they asked has been done: that comes first.
-pub fn Port.answer<T>(mut p: Port<T>, now: i64) needs { C } {
-    for id in p.owed { for c in p.conns { if c.id == id && !c.over { c.lane.send(c.udp, true) } } }
-    p.owed.clear()
-    for c in mut p.conns { if !c.over && c.kind == .Deck && !c.out.is_empty() && c.stuck == 0 { c.flush(now) } }
+/// Says to phones that their datagrams are here, unless what they were told meanwhile says so. For when what they asked
+/// has been done: that comes first.
+@inline(never) pub fn Port.answer<T>(mut p: Port<T>, now: i64) needs { C } {
+    for c in mut p.conns {
+        if c.over { continue }
+        if c.lane.owes { c.lane.send(c.udp, true) }
+        if c.kind == .Deck && !c.out.is_empty() && c.stuck == 0 { c.flush(now) }
+    }
 }
 
 /// Does what is due. Gives when something will be next.
-pub fn Port.tend<T>(mut p: Port<T>, now: i64) -> i64 needs { C } {
+@inline(never) pub fn Port.tend<T>(mut p: Port<T>, now: i64) -> i64 needs { C } {
     let next = NEVER
     for i in 0..p.doors.len() { next = std.num.min(next, p.tend_door(i, now)) }
     let i: u64 = 0
     while i < p.conns.len() {
-        if p.conns[i].lane.due(now) { p.conns[i].lane.send(p.conns[i].udp, false) }
-        if !p.conns[i].over && p.conns[i].stuck != 0 && p.conns[i].stuck <= now { p.conns[i].end() }
-        if !p.conns[i].over && p.conns[i].quiet <= now {
-            match p.conns[i].kind {
-                .New => p.settle(i, now),
-                .Asking => p.ask(i),
-                .Deck => p.conns[i].end(),
-                .Held | .Sending => { p.conns[i].quiet = NEVER },
-            }
-        }
-        if p.conns[i].over {
-            let c = p.conns.remove(i) catch { _ => return now }
-            if !c.lane.head.is_empty() {
-                let name = session(c.lane.head)
-                p.left.retain { l => now - l.at < REMEMBERED && (l.session != name || l.udp != c.udp || l.done > c.lane.done) }
-                p.left.push(Left { session: name, udp: c.udp, done: c.lane.done, at: now })
-            }
-            p.gone.push(c)
-            continue
-        }
-        next = std.num.min(next, p.conns[i].quiet)
-        if p.conns[i].stuck != 0 { next = std.num.min(next, p.conns[i].stuck) }
-        if p.conns[i].lane.at != 0 { next = std.num.min(next, p.conns[i].lane.at) }
-        i += 1
+        next = std.num.min(next, p.conns[i].tend(p.hello, now, mut p.inbox))
+        if !p.conns[i].over { i += 1; continue }
+        let c = p.conns.remove(i) catch { _ => return now }
+        p.leave(c, now)
+        p.gone.push(c)
     }
     next
+}
+
+/// Does what is due for one connection. Gives when something will be next.
+@inline(never) fn Conn.tend<T>(mut c: Conn<T>, hello: str, now: i64, mut inbox: Vec<News>) -> i64 needs { C } {
+    if c.lane.due(now) { c.lane.send(c.udp, false) }
+    if c.stuck != 0 && c.stuck <= now { c.end() }
+    if !c.over && c.quiet <= now {
+        match c.kind {
+            .New => c.settle(hello, now, mut inbox),
+            .Asking => c.ask(mut inbox),
+            .Deck => c.end(),
+            .Held | .Sending => { c.quiet = NEVER },
+        }
+    }
+    let next = c.quiet
+    if c.stuck != 0 { next = std.num.min(next, c.stuck) }
+    if c.lane.at != 0 { next = std.num.min(next, c.lane.at) }
+    next
+}
+
+/// Remembers how far the phone on this connection was.
+fn Port.leave<T>(mut p: Port<T>, c: Conn<T>, now: i64) {
+    if c.lane.head.is_empty() { return }
+    let name = text(session(c.lane.head))
+    p.left.retain { l => now - l.at < REMEMBERED && (l.session != name || l.udp != c.udp || l.done > c.lane.done) }
+    p.left.push(Left { session: name, udp: c.udp, done: c.lane.done, at: now })
 }

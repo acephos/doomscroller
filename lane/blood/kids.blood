@@ -13,9 +13,11 @@ pub struct Kid<J> {
     began: i64 = 0
     stays: bool = false // it stays open, and speaks in lines
     leaving: bool = false // told to end: only its end is waited for
+    waits: bool = false // it does not take all its lines at once, and we hear when it can take more
 }
 
-pub struct Kids<J> { ep: i32, env: Vec<str>, count: u64 = 0, all: Vec<Kid<J>> = [], room: Vec<u8> = new_room() }
+/// `env` is what they find around them, either as a list or as `/proc/self/environ` has it.
+pub struct Kids<J> { ep: i32, env: Vec<str> = [], environ: str = "", count: u64 = 0, all: Vec<Kid<J>> = [], room: Vec<u8> = new_room() }
 
 /// What a program of ours just did.
 pub enum Did {
@@ -27,27 +29,42 @@ pub enum Did {
 
 /// Starts a program; its number, or 0 when it did not start.
 pub fn Kids.run<J>(mut k: Kids<J>, words: Vec<str>, move job: J, stays: bool, quiet: bool, now: i64, limit: i64) -> u64 needs { C } {
-    let ends = Pair {}
-    if C.pair(1, 0x80001, 0, mut ends) != 0 { return 0 }
     let pid = Int {}
+    let ends = Pair {}
+    if !line_to(mut ends) { return 0 }
     let ok = start(words, k.env, ends.b, stays, quiet, mut pid)
+    k.keep(ends, pid.v, ok, move job, stays, now, limit)
+}
+
+/// The same with the words in one piece, each closed by a zero, and with `environ` around it.
+@inline(never) pub fn Kids.go<J>(mut k: Kids<J>, words: [u8], move job: J, stays: bool, quiet: bool, now: i64, limit: i64) -> u64 needs { C } {
+    let pid = Int {}
+    let ends = Pair {}
+    if !line_to(mut ends) { return 0 }
+    let ok = begin(words, k.environ, ends.b, stays, quiet, mut pid)
+    k.keep(ends, pid.v, ok, move job, stays, now, limit)
+}
+
+fn line_to(mut ends: Pair) -> bool needs { C } { C.pair(1, 0x80001, 0, mut ends) == 0 }
+
+@inline(never) fn Kids.keep<J>(mut k: Kids<J>, ends: Pair, pid: i32, ok: bool, move job: J, stays: bool, now: i64, limit: i64) -> u64 needs { C } {
     C.close(ends.b)
     if !ok { C.close(ends.a); return 0 }
     k.count += 1
-    let end = C.pidfd(pid.v, 0)
+    let end = C.pidfd(434, pid, 0).to_i32()
     C.watch(k.ep, 1, end, Event { what: IN, fd: end })
     C.watch(k.ep, 1, ends.a, Event { what: IN, fd: ends.a })
     k.all.push(Kid {
-        number: k.count, job, pid: pid.v, end, fd: ends.a, got: std.bytes.Bytes.new(), out: std.bytes.Bytes.new()
+        number: k.count, job, pid, end, fd: ends.a, got: std.bytes.Bytes.new(), out: std.bytes.Bytes.new()
         until: if limit == NEVER { NEVER } else { now + limit }, began: now, stays
     })
     k.count
 }
 
 /// Sends a program a line. False when it has gone.
-pub fn Kids.tell<J>(mut k: Kids<J>, number: u64, line: str) -> bool needs { C } {
+pub fn Kids.tell<J>(mut k: Kids<J>, number: u64, line: [u8]) -> bool needs { C } {
     if number == 0 { return false }
-    for one in mut k.all { if one.number == number { one.out.push_str(line); return one.flush(k.ep) } }
+    for one in mut k.all { if one.number == number { put(mut one.out, line); return one.flush(k.ep) } }
     false
 }
 
@@ -106,7 +123,10 @@ fn Kid.flush<J>(mut k: Kid<J>, ep: i32) -> bool needs { C } {
         if n == 0 { break }
         consume(mut k.out, n.to_u64())
     }
-    C.watch(ep, 3, k.fd, Event { what: if k.out.is_empty() { IN } else { IN | OUT }, fd: k.fd })
+    if k.waits != !k.out.is_empty() {
+        k.waits = !k.waits
+        C.watch(ep, 3, k.fd, Event { what: if k.waits { IN | OUT } else { IN }, fd: k.fd })
+    }
     true
 }
 

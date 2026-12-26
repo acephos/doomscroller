@@ -7,8 +7,10 @@ namespace lane
 
 fn blank(c: u8) -> bool { c == ' ' || c == '\n' || c == '\r' || c == '\t' }
 
+// `@overflow(wrap)` stands in this file where every sum is a place in `b`, or a depth no larger than `b` is long.
+
 /// The quote that ends the text beginning behind `at`, or the end of `b`.
-fn text_end(b: [u8], at: u64) -> u64 {
+@overflow(wrap) @inline(never) fn text_end(b: [u8], at: u64) -> u64 {
     let i = at
     while i < b.len() {
         i = std.bytes.find_byte(b, i, b.len(), '"')
@@ -21,7 +23,7 @@ fn text_end(b: [u8], at: u64) -> u64 {
 }
 
 /// Behind the value that begins at `at`; 0 when it has no end.
-pub fn value_end(b: [u8], at: u64) -> u64 {
+@overflow(wrap) @inline(never) pub fn value_end(b: [u8], at: u64) -> u64 {
     if at >= b.len() { return 0 }
     if b[at] == '"' {
         let end = text_end(b, at + 1)
@@ -35,7 +37,7 @@ pub fn value_end(b: [u8], at: u64) -> u64 {
 
 /// Behind the object or list that begins at `at`; 0 when it has no end. Looks at 32 bytes at once: most of a state is
 /// words of posts, and it is read for every one of the window's changes.
-fn group_end(b: [u8], at: u64) -> u64 {
+@overflow(wrap) @inline(never) fn group_end(b: [u8], at: u64) -> u64 {
     let i = at
     let deep: u32 = 0
     let quoted = false
@@ -81,7 +83,7 @@ fn between(quotes: u32, on: bool) -> u32 {
 }
 
 /// The next entry of the object or list `b`. `at` begins as 0.
-pub fn next_entry(b: [u8], mut at: u64) -> Option<Entry> {
+@overflow(wrap) @inline(never) pub fn next_entry(b: [u8], mut at: u64) -> Option<Entry> {
     if b.len() == 0 { return .None }
     let object = b[0] == '{'
     if at == 0 {
@@ -107,10 +109,9 @@ pub fn next_entry(b: [u8], mut at: u64) -> Option<Entry> {
 }
 
 /// The value of a field, or nothing.
-pub fn field(b: [u8], name: str) -> [u8] from { b } {
+@inline(never) pub fn field(b: [u8], name: [u8]) -> [u8] from { b } {
     let at: u64 = 0
-    let is: [u8] = name
-    while next_entry(b, mut at) is .Some(e) { if b[e.k0..e.k1] == is { return b[e.v0..e.v1] } }
+    while next_entry(b, mut at) is .Some(e) { if std.bytes.eq(b[e.k0..e.k1], name) { return b[e.v0..e.v1] } }
     b[0..0]
 }
 
@@ -133,18 +134,172 @@ pub fn is_true(v: [u8]) -> bool { v.len() == 4 && v[0] == 't' }
 /// Between the quotes of a text, as it is written.
 pub fn inside(v: [u8]) -> [u8] from { v } { if is_text(v) { v[1..v.len() - 1] } else { v[0..0] } }
 /// A whole number that isn't negative, else 0.
-pub fn count(v: [u8]) -> u64 {
-    if v.len() == 0 || v.len() > 19 { return 0 }
-    let n: u64 = 0
-    for i in 0..v.len() { if !digit(v[i]) { return 0 }; n = n * 10 + (v[i] - '0').to_u64() }
-    n
-}
+pub fn count(v: [u8]) -> u64 { number(v) ?? 0 }
 /// The seconds in a number, without what is behind the point.
-pub fn seconds(v: [u8]) -> u64 {
-    let n: u64 = 0
+@inline(never) pub fn seconds(v: [u8]) -> u64 {
+    let whole: u64 = 0
+    let counts = true
     for i in 0..v.len() {
         if v[i] == 'e' || v[i] == 'E' { return if i + 1 < v.len() && v[i + 1] == '-' { 0 } else { 4294967295 } }
+        if counts && i < 19 && digit(v[i]) { whole = i + 1 } else { counts = false }
     }
-    for i in 0..std.num.min(v.len(), 19) { if !digit(v[i]) { break }; n = n * 10 + (v[i] - '0').to_u64() }
-    std.num.min(n, 4294967295)
+    std.num.min(count(v[0..whole]), 4294967295)
+}
+
+// JSON from outside
+
+const DEEPEST: u64 = 128 // lists and objects in each other
+
+/// Whether `b` is one JSON value, all of it as the standard has it, and nothing behind it. For what comes from outside.
+pub fn is_json(b: [u8]) -> bool {
+    let at: u64 = 0
+    good(b, mut at, 0) && at == b.len()
+}
+
+/// Whether a value stands at `at`; that moves behind it and the blanks there.
+@overflow(wrap) @inline(never) fn good(b: [u8], mut at: u64, deep: u64) -> bool {
+    skip(b, mut at)
+    if at >= b.len() { return false }
+    let c = b[at]
+    let from = at
+    if c == '"' {
+        if !good_text(b, mut at) { return false }
+    } else if c == '{' || c == '[' {
+        if deep == DEEPEST { return false }
+        at += 1
+        skip(b, mut at)
+        let end = c + 2 // `]` and `}` stand two behind `[` and `{`
+        if at < b.len() && b[at] == end { at += 1 } else {
+            while true {
+                if c == '{' {
+                    skip(b, mut at)
+                    if !good_text(b, mut at) { return false }
+                    skip(b, mut at)
+                    if at >= b.len() || b[at] != ':' { return false }
+                    at += 1
+                }
+                if !good(b, mut at, deep + 1) || at >= b.len() { return false }
+                at += 1
+                if b[at - 1] == end { break }
+                if b[at - 1] != ',' { return false }
+            }
+        }
+    } else if c == '-' || digit(c) {
+        if c == '-' { at += 1 }
+        let zero = at < b.len() && b[at] == '0'
+        let n = digits(b, mut at)
+        if n == 0 || (zero && n > 1) { return false }
+        if at < b.len() && b[at] == '.' { at += 1; if digits(b, mut at) == 0 { return false } }
+        if at < b.len() && (b[at] | 32) == 'e' {
+            at += 1
+            if at < b.len() && (b[at] == '+' || b[at] == '-') { at += 1 }
+            if digits(b, mut at) == 0 { return false }
+        }
+    } else {
+        while at < b.len() && b[at] >= 'a' && b[at] <= 'z' { at += 1 }
+        let w = b[from..at]
+        if w != b"true" && w != b"false" && w != b"null" { return false }
+    }
+    skip(b, mut at)
+    true
+}
+
+@overflow(wrap) @inline(never) fn skip(b: [u8], mut at: u64) { while at < b.len() && blank(b[at]) { at += 1 } }
+@overflow(wrap) @inline(never) fn digits(b: [u8], mut at: u64) -> u64 { let from = at; while at < b.len() && digit(b[at]) { at += 1 }; at - from }
+
+@overflow(wrap) @inline(never) fn good_text(b: [u8], mut at: u64) -> bool {
+    if at >= b.len() || b[at] != '"' { return false }
+    at += 1
+    while at < b.len() {
+        let c = b[at]
+        at += 1
+        if c == '"' { return true }
+        if c < 32 { return false }
+        if c != '\\' { continue }
+        if at >= b.len() { return false }
+        let e = b[at]
+        at += 1
+        if e == 'u' {
+            if four(b, at).is_none() { return false }
+            at += 4
+        } else if plain_of(e) == 0 { return false }
+    }
+    false
+}
+
+/// What a letter behind a backslash stands for, 0 when for nothing.
+fn plain_of(e: u8) -> u8 {
+    if e == 'n' { '\n' } else if e == 't' { '\t' } else if e == 'r' { '\r' } else if e == 'b' { 8 } else if e == 'f' { 12 }
+    else if e == '"' || e == '\\' || e == '/' { e } else { 0 }
+}
+
+/// The number in the four hexadecimal digits at `at`.
+@overflow(wrap) @inline(never) fn four(b: [u8], at: u64) -> Option<u32> {
+    if at + 4 > b.len() { return .None }
+    let n: u32 = 0
+    for i in at..at + 4 {
+        let c = b[i]
+        let low = c | 32
+        let d = if digit(c) { c - '0' } else if low >= 'a' && low <= 'f' { low - 'a' + 10 } else { return .None }
+        n = n * 16 + d.to_u32()
+    }
+    .Some(n)
+}
+
+/// A character by its number, U+FFFD for one that is none.
+@overflow(wrap) @inline(never) fn put_letter(mut out: std.bytes.Bytes, u: u32) {
+    let n = if (u >= 0xD800 && u < 0xE000) || u > 0x10FFFF { 0xFFFD } else { u }
+    let more: u32 = if n < 0x80 { 0 } else if n < 0x800 { 1 } else if n < 0x10000 { 2 } else { 3 }
+    let lead: u32 = if more == 0 { 0 } else { (0xF00 >> (more + 1)) & 0xFF }
+    let b: [u8; 4] = [0; 4]
+    b[0] = (lead | (n >> (6 * more))).to_u8()
+    for k in 0..more { b[(k + 1).to_u64()] = (0x80 | ((n >> (6 * (more - k - 1))) & 63)).to_u8() }
+    put(mut out, b[0..(more + 1).to_u64()])
+}
+
+/// The words of a text, without quotes and with what stands behind backslashes made plain; "" when `v` is no text.
+@overflow(wrap) @inline(never) pub fn words(v: [u8]) -> str {
+    let b = inside(v)
+    let out = std.bytes.Bytes.new()
+    let (from, i) = (0u64, 0u64)
+    while i < b.len() {
+        if b[i] != '\\' { i += 1; continue }
+        put(mut out, b[from..i])
+        i += 2
+        let e = if i <= b.len() { b[i - 1] } else { return "" }
+        if e == 'u' {
+            let .Some(u) = four(b, i) else { return "" }
+            i += 4
+            // Two halves make one character; a half alone becomes a question mark.
+            if u >= 0xD800 && u < 0xDC00 && i + 1 < b.len() && b[i] == '\\' && b[i + 1] == 'u' {
+                let low = four(b, i + 2) ?? 0
+                if low >= 0xDC00 && low < 0xE000 { u = 0x10000 + ((u - 0xD800) << 10) + (low - 0xDC00); i += 6 }
+            }
+            put_letter(mut out, u)
+        } else { put(mut out, [plain_of(e)]) }
+        from = std.num.min(i, b.len())
+    }
+    put(mut out, b[from..b.len()])
+    out.to_str() ?? ""
+}
+
+/// Whether a name as it is written, maybe with backslashes in it, is `name`.
+pub fn is_name(written: [u8], name: [u8]) -> bool {
+    if std.bytes.find_byte(written, 0, written.len(), '\\') == written.len() { return std.bytes.eq(written, name) }
+    std.bytes.eq(words(joined("\"", written, "\"")), name)
+}
+
+/// Adds `"name":value` to an object that is being written; what stands before it decides about the comma.
+@inline(never) pub fn put_field(mut out: std.bytes.Bytes, name: [u8], value: [u8]) {
+    comma(mut out)
+    add(mut out, "\"", name, "\":")
+    put(mut out, value)
+}
+
+/// A comma, unless nothing stands before it in the object or list that is being written.
+@inline(never) pub fn comma(mut out: std.bytes.Bytes) {
+    let n = out.len()
+    if n == 0 { return }
+    let last = out.byte(n - 1)
+    if last != '{' && last != '[' { put(mut out, ",") }
 }

@@ -4,7 +4,7 @@ Package {
         symbols: [
             "open", "close", "read", "write", "lseek", "stat", "rename", "realpath", "getuid", "getpid", "clock_gettime", "kill", "getdents64", "inotify_*"
             "socket", "socketpair", "setsockopt", "getsockopt", "bind", "listen", "accept4", "connect", "send", "recv", "sendto", "recvfrom", "shutdown"
-            "epoll_*", "pidfd_open", "waitpid", "posix_spawnp", "posix_spawn_file_actions_*", "mlockall"
+            "epoll_*", "syscall", "waitpid", "posix_spawnp", "memchr", "posix_spawn_file_actions_*", "mlockall"
         ]
     }
 }
