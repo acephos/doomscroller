@@ -16,8 +16,8 @@ pub struct Kid<J> {
     waits: bool = false // it does not take all its lines at once, and we hear when it can take more
 }
 
-/// `env` is what they find around them, either as a list or as `/proc/self/environ` has it.
-pub struct Kids<J> { ep: i32, env: Vec<str> = [], environ: str = "", count: u64 = 0, all: Vec<Kid<J>> = [], room: Vec<u8> = new_room() }
+/// `environ` is what they find around them, as `/proc/self/environ` has it.
+pub struct Kids<J> { ep: i32, environ: str = "", count: u64 = 0, all: Vec<Kid<J>> = [], room: Vec<u8> = new_room() }
 
 /// What a program of ours just did.
 pub enum Did {
@@ -27,16 +27,7 @@ pub enum Did {
     Ended { ok: bool }
 }
 
-/// Starts a program; its number, or 0 when it did not start.
-pub fn Kids.run<J>(mut k: Kids<J>, words: Vec<str>, move job: J, stays: bool, quiet: bool, now: i64, limit: i64) -> u64 needs { C } {
-    let pid = Int {}
-    let ends = Pair {}
-    if !line_to(mut ends) { return 0 }
-    let ok = start(words, k.env, ends.b, stays, quiet, mut pid)
-    k.keep(ends, pid.v, ok, move job, stays, now, limit)
-}
-
-/// The same with the words in one piece, each closed by a zero, and with `environ` around it.
+/// Starts a program: its words in one piece, each closed by a zero, and `environ` around it. Its number, or 0 when it did not start.
 @inline(never) pub fn Kids.go<J>(mut k: Kids<J>, words: [u8], move job: J, stays: bool, quiet: bool, now: i64, limit: i64) -> u64 needs { C } {
     let pid = Int {}
     let ends = Pair {}
