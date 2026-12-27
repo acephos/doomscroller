@@ -1,4 +1,15 @@
-# Architecture & Contracts
+<div align="center">
+
+# Architecture & contracts
+
+[Processes](#process-boundaries) · [Wire protocols](#wire-protocols) · [Taps](#the-phone-shows-a-tap-before-the-computer-has-it) · [Volume](#volume-srcsoundrs) · [Accounts](#accounts-and-leaving) · [Feeds](#feed--x-thread-extraction-srcfeedrs) · [Rendering](#rendering--rune-patch) · [Send to T3](#send-to-t3-contract-srcsharers) · [Variables](#environment-variables)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/doom-tap-dark.svg">
+  <img src="assets/doom-tap-light.svg" width="760" alt="From the phone over Wi-Fi to doom-remote, to the window on the monitor, and what is really on the screen back to the phone">
+</picture>
+
+</div>
 
 Non-obvious protocols, parser behaviour, and runtime contracts across the desktop app (`src/`), the phones' server (`remote/`), Android remote (`phone/src/`), and `~/Projects/social-finds`.
 

@@ -1,5 +1,12 @@
 # Native Performance Results Log
 
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/doom-memory-dark.svg">
+  <img src="../docs/assets/doom-memory-light.svg" width="760" alt="Memory of the window in megabytes, where it began and now">
+</picture>
+</div>
+
 Hardware: Mac mini, Intel i5-4308U (Haswell, 2C/4T, AVX2/BMI2/FMA), Intel Iris 5100 (Mesa `hasvk`, Vulkan 1.2), 8 GB RAM, 1080x1920@120 Hz portrait HDMI-A-2, Arch Linux + Hyprland.
 
 ## Goals
