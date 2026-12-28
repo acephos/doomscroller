@@ -50,7 +50,7 @@ fn either(a: [u8], b: [u8]) -> [u8] from { a, b } { if a.len() > 0 { a } else { 
     let status = lane.inside(lane.field(b, "status"))
     if !lane.is_true(lane.field(b, "enabled")) || !lane.is_true(lane.field(b, "installed")) || (status != b"ready" && status != b"warning") { return .None }
     let (id, name) = (word(b, "instanceId"), word(b, "displayName"))
-    if id.len() == 0 || name.len() == 0 { return .None }
+    if id.len() == 0 || name.len() == 0 || id == b"\"finds\"" { return .None } // the library's own door to Claude (`DOOR` in `src/share.rs`) is no pick
     let h = Harness { row: new(), picks: new(), first: new() }
     lane.add(mut h.row, "[", id, ",")
     lane.add(mut h.row, name, ",[", "")

@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 const USUAL: [&str; 3] = ["antigravity", "gemini-helium", "high"];
 /// What T3 calls the option that says how hard a model thinks.
 const EFFORT: [&str; 3] = ["effort", "reasoningEffort", "thought_level"];
+/// The library's own door to a harness, as T3 lists it: the same Claude, model and effort, but the first answer comes
+/// from one that has only this task and tools that read (`~/Projects/social-finds/tool/claude.blood`). It is no pick.
+const DOOR: [&str; 2] = ["claudeAgent", "finds"];
 /// How long a chat stays prepared for an owner who is still typing. It holds about 120 MB.
 const PATIENCE: Duration = Duration::from_secs(180);
 
@@ -75,7 +78,7 @@ fn find<'a>(list: &'a [Harness], pick: &Pick) -> Option<&'a Model> {
 
 /// What was picked last, else the usual, else the first there is.
 fn settle(list: &[Harness], last: Option<Pick>) -> Pick {
-    let first = || list.first().map(|h| Pick { harness: h.id.clone(), model: h.models[0].id.clone(), effort: h.models[0].usual.clone() });
+    let first = || list.iter().find(|h| h.id != DOOR[1]).map(|h| Pick { harness: h.id.clone(), model: h.models[0].id.clone(), effort: h.models[0].usual.clone() });
     last.into_iter().chain([Pick::usual()]).find(|p| find(list, p).is_some()).or_else(first).unwrap_or_else(Pick::usual)
 }
 
@@ -94,7 +97,9 @@ fn arguments(list: &[Harness], pick: Option<&Pick>) -> Result<Vec<String>, Strin
         None if list.is_empty() && pick == Pick::usual() => EFFORT[2],
         None => return Err("T3 Code no longer offers that model. Pick another".to_owned()),
     };
-    let mut args = vec!["--provider".into(), pick.harness, "--model".into(), pick.model];
+    let door = Pick { harness: DOOR[1].to_owned(), ..pick.clone() };
+    let harness = if pick.harness == DOOR[0] && find(list, &door).is_some() { door.harness } else { pick.harness };
+    let mut args = vec!["--provider".into(), harness, "--model".into(), pick.model];
     if !option.is_empty() { args.extend(["--option".into(), format!("{option}={}", pick.effort)]); }
     Ok(args)
 }
@@ -290,5 +295,18 @@ mod tests {
         for gone in [pick("claudeAgent", "old", ""), pick("claudeAgent", "new", "ultrathink"), pick("off", "a", ""), pick("claudeAgent", "new", "")] { assert!(arguments(&list, Some(&gone)).is_err()); }
         assert_eq!(arguments(&[], Some(&Pick::usual())).unwrap().join(" "), "--provider antigravity --model gemini-helium --option thought_level=high");
         assert!(arguments(&[], Some(&pick("claudeAgent", "new", "low"))).is_err());
+    }
+
+    #[test]
+    fn claude_goes_through_the_librarys_door_when_t3_has_one() {
+        let model = |id: &str| json!({"slug": id, "name": id, "capabilities": {"optionDescriptors": [{"id": "effort", "type": "select", "options": [{"id": "high", "label": "High"}]}]}});
+        let one = |id: &str, status: &str, models: &[Value]| harness(&json!({"enabled": true, "installed": true, "status": status, "instanceId": id, "displayName": id, "models": models}));
+        let told = |list: Vec<Option<Harness>>, p: Pick| arguments(&list.into_iter().flatten().collect::<Vec<_>>(), Some(&p)).map(|a| a.join(" "));
+        let claude = || one("claudeAgent", "ready", &[model("a"), model("b")]);
+        assert_eq!(told(vec![claude(), one("finds", "ready", &[model("a")])], pick("claudeAgent", "a", "high")).unwrap(), "--provider finds --model a --option effort=high");
+        // Never another model, and never a door that is shut.
+        assert_eq!(told(vec![claude(), one("finds", "ready", &[model("a")])], pick("claudeAgent", "b", "high")).unwrap(), "--provider claudeAgent --model b --option effort=high");
+        assert_eq!(told(vec![claude(), one("finds", "error", &[model("a")])], pick("claudeAgent", "a", "high")).unwrap(), "--provider claudeAgent --model a --option effort=high");
+        assert_eq!(settle(&[one("finds", "ready", &[model("a")]).unwrap(), claude().unwrap()], None).harness, "claudeAgent");
     }
 }

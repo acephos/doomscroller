@@ -61,6 +61,7 @@ test "the menu has what T3 offers" {
     assert lane.text(h.first) == "[\"h\",\"m\",\"low\"]"
     let some: str = MODELS
     assert harness(some.replace("\"default\"", "")).is_some()
+    assert harness(some.replace("\"instanceId\":\"h\"", "\"instanceId\":\"finds\"")).is_none()
     for no in [some.replace("\"enabled\":true", "\"enabled\":false"), some.replace("ready", "error"), some.replace("\"instanceId\"", "\"x\""), "{}", ""] { assert harness(no).is_none() }
 }
 
