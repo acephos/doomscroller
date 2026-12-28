@@ -68,9 +68,10 @@ Non-obvious protocols, parser behaviour, and runtime contracts across the deskto
 
 ## Send to T3 contract (`src/share.rs`)
 
-1. Writes `$DOOM_FINDS/finds/<source>-<id>/post.json` containing `{"link", "post", "replies"}` (up to 20 replies when the thread is open).
-2. Runs `$DOOM_T3 thread start --title "@<handle>: <blurb>" --provider <harness> --model <model> --option <id>=<effort> $DOOM_FINDS -`, piping either the owner's prompt or the default analysis request, and reads the thread's id from its first line.
-3. The spawned thread in `~/Projects/social-finds` joins group `Social Finds` (`573bf0bc-03d3-4a94-b37b-e2165e23aed3`), runs `./media.sh finds/<name>` (`ffmpeg` 3×2 contact sheets + local `whisper-cli` with `~/Storage/agent/whisper/ggml-small-q5_1.bin`), renames itself, verifies claims/repos, and replies concisely.
+1. Writes `$DOOM_FINDS/finds/<source>-<id>/post.json` containing `{"link", "post", "above", "replies"}`: up to 4 posts it answers, oldest first (for a comment, its reel), and up to 20 replies. Both come from the open thread, or from what was loaded ahead while the owner rested on the post. When the phone opens its sheet for a reply on X, the posts above it are fetched.
+2. Has `finds prep <name>` (the library's program, `$DOOM_FINDS_TOOL`) make the find's card at once, beside Doom and not as part of it (`systemd-run`): pictures read, speech written down, links looked up, without a model.
+3. Runs `$DOOM_T3 thread start --title "@<handle>: <blurb>" --provider <harness> --model <model> --option <id>=<effort> $DOOM_FINDS -`, piping either the owner's prompt or a one-line request, and reads the thread's id from its first line.
+4. Has `finds started <name> <thread>` put the chat in the group `Social Finds`. The chat gets the card with its first message (a hook in the project's settings), and its first answer is filed as a note in the library, which also names the chat.
 
 **What the phone can pick.** `t3` (sent on connecting and when the sheet opens) is answered by `doom-remote` (`remote/menu.blood`) with `{"m": {"h": [[harness, name, [[model, name, usual effort, [[effort, label]]]]]], "u": [harness, model, effort]}}`. The list comes from the files T3 Code keeps for its own menu, `$T3CODE_HOME/caches/*.json`: harnesses that are on and signed in, without old models. T3 doesn't promise their form; when they can't be read, the sheet has no menu and posts go to Gemini Helium. The last pick is in `$DOOM_DATA/t3.json`.
 
@@ -87,6 +88,7 @@ Non-obvious protocols, parser behaviour, and runtime contracts across the deskto
 | `DOOM_OFFLINE` | unset | Disables Chromium spawning and Hyprland workspace switching |
 | `DOOM_APP_ID` | `doomscroller` | Wayland `app_id` |
 | `DOOM_FINDS` | `~/Projects/social-finds` | Target project for *Send to T3* |
+| `DOOM_FINDS_TOOL` | `~/.local/bin/finds` | Prepares a find for its chat; without it the chat finds out more by itself |
 | `DOOM_T3` | `~/.local/bin/t3` | `t3` CLI executable |
 | `T3CODE_HOME` | `~/.t3` | Where T3 Code keeps its models and its environment id |
 | `DOOM_FRAME_LOG` | unset | JSONL frame-timing log path |

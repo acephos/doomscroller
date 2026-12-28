@@ -4,7 +4,7 @@
 
 - **Wire protocols, X/IG parser quirks, `Send to T3` schema, `DOOM_*` env vars:** read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - **Frame-pacing baseline, memory profile, benchmark scripts:** read [`bench/RESULTS.md`](bench/RESULTS.md).
-- **Incoming `Send to T3` thread behaviour & media script:** read `~/Projects/social-finds/AGENTS.md`.
+- **What a `Send to T3` chat does, and the program that prepares its find:** read `~/Projects/social-finds/AGENTS.md` and its `tool/`.
 
 ## Build, test, deploy
 
@@ -30,5 +30,5 @@ deploy/install.sh && systemctl --user is-active doom doom-remote
 - **Shared phone/desktop modules:** `phone/src/icons.rs`, `phone/src/burst.rs` and `phone/src/link.rs` (reads shared links) are compiled into both crates via `#[path]`. Include `fill="currentColor"` on every Phosphor `<path>` (omitting it renders solid black in Rune) and mark desktop-only icons `#[allow(dead_code)]`.
 - **Rune fork:** both crates depend on `../rune-doom` (`deploy/rune.sh`), the `doom` branch of github.com/acephos/rune. Commit any change to `../rune-doom` there, push it, and update the commit in `deploy/rune.sh`.
 - **Phone code is also a library:** apportd (github.com/acephos/apportd) compiles `phone/` in as its Doom page and uses `lane/` with `default-features = false`. Keep its public API working: `Remote::{attach, follow, begin, move_to, online, is_open, source}` (apportd uses `follow`: the address is its, so Doom never asks for one or saves it), the `leading` and `shown` fields, `page`, `poll`, `on_key`, `use_folder`, `open_shared`, and the `ui::*_on` helpers. Rune hands Doom's handlers their part of apportd's state (`rune::set_parts`), so handlers stay typed on `Remote`.
-- **Send to T3 model:** the owner picks harness, model and effort on the phone. Never send a post to another model than the picked one: refuse, and say so. Gemini Helium (`antigravity`, `thought_level=high`) is only the first pick. Keep `post.json` compatible with `~/Projects/social-finds/media.sh`.
+- **Send to T3 model:** the owner picks harness, model and effort on the phone. Never send a post to another model than the picked one: refuse, and say so. Gemini Helium (`antigravity`, `thought_level=high`) is only the first pick. `~/Projects/social-finds/tool/card.blood` and `prep.blood` read `post.json`: change them together.
 - **Public repo hygiene:** keep Tailscale IPs, cookies, accounts, and keystores in `$DOOM_DATA` outside git. Keep `phone/doom.apk` rebuilt with `phone/build.sh` whenever `phone/` changes, and preserve single-commit history on `main` unless asked otherwise.

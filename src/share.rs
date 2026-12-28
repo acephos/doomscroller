@@ -106,7 +106,7 @@ fn message(source: Source, post: &Post, name: &str, link: &str, req: &str, is_co
         (Source::Instagram, false) => "Instagram reel",
     };
     let body = match req.trim() {
-        "" => "Analyse it. List what it mentions: topics, tools, people, claims and GitHub repositories. Research those on the web and check whether what it says is true. Then tell me what it is worth and whether it could help me.",
+        "" => "Check this find and tell me what it is worth to me.",
         r => r,
     };
     format!("{body}\n\nThe find: finds/{name}, a {kind} by @{}\n{link}", post.handle)
@@ -122,11 +122,12 @@ fn title(post: &Post) -> String {
 }
 
 /// A post to send, with the owner's words.
-pub struct Order { pub source: Source, pub post: Post, pub replies: Vec<Post>, pub reel_id: Option<String>, pub prompt: String, pub pick: Option<Pick> }
+/// `above`: the posts it answers, oldest first.
+pub struct Order { pub source: Source, pub post: Post, pub above: Vec<Post>, pub replies: Vec<Post>, pub reel_id: Option<String>, pub prompt: String, pub pick: Option<Pick> }
 
 impl Order {
-    /// Puts the post where the chat looks for it, and says what to tell the chat.
-    fn save(&self) -> Result<String, String> {
+    /// Puts the post where the chat looks for it. The find's name, and what to tell the chat.
+    fn save(&self) -> Result<(String, String), String> {
         let (post, id) = (&self.post, &self.post.id);
         let (link, name, is_comment) = match (self.source, self.reel_id.as_deref()) {
             (Source::X, _) => (format!("https://x.com/{}/status/{id}", post.handle), format!("x-{id}"), false),
@@ -134,10 +135,27 @@ impl Order {
             (Source::Instagram, _) => (format!("https://www.instagram.com/reel/{id}/"), format!("ig-{id}"), false),
         };
         let find = folder().join("finds").join(&name);
-        let saved = json!({"link": link, "post": post, "replies": &self.replies[..self.replies.len().min(20)]});
+        let above = &self.above[self.above.len().saturating_sub(4)..];
+        let saved = json!({"link": link, "post": post, "above": above, "replies": &self.replies[..self.replies.len().min(20)]});
         std::fs::create_dir_all(&find).map_err(|e| e.to_string())?;
         std::fs::write(find.join("post.json"), format!("{saved:#}")).map_err(|e| e.to_string())?;
-        Ok(message(self.source, post, &name, &link, &self.prompt, is_comment))
+        let message = message(self.source, post, &name, &link, &self.prompt, is_comment);
+        Ok((name, message))
+    }
+}
+
+/// Has the library's own program (`~/Projects/social-finds/tool`) do something, while nobody waits for it. It runs beside
+/// Doom, not as part of it, so scrolling comes first. Without that program a chat works all the same, with more to find out.
+fn finds(words: &[&str]) {
+    let tool = std::env::var_os("DOOM_FINDS_TOOL").map_or_else(|| home().join(".local/bin/finds"), Into::into);
+    if !tool.exists() { return; }
+    let mut home = std::ffi::OsString::from("FINDS_HOME=");
+    home.push(folder());
+    let child = Command::new("systemd-run").args(["--user", "--quiet", "--collect", "--nice=5", "-E"]).arg(home).arg(tool).args(words)
+        .stdin(Stdio::null()).stdout(Stdio::null()).spawn();
+    match child {
+        Ok(mut c) => { std::thread::spawn(move || c.wait()); }
+        Err(e) => eprintln!("finds: {e}"),
     }
 }
 
@@ -215,8 +233,10 @@ fn attend(jobs: &Receiver<Job>) {
                 let waiting = if kept.as_mut().is_some_and(fits) { kept.take() } else { None };
                 if let Some(old) = kept { old.put_away(); }
                 std::thread::spawn(move || done(args.and_then(|args| {
-                    let message = order.save()?;
+                    let (name, message) = order.save()?;
+                    finds(&["prep", &name]); // the chat waits for less when this begins now
                     let thread = waiting.map_or_else(|| Ready::start(args), Ok)?.tell(&message)?;
+                    finds(&["started", &name, &thread]);
                     if let Some(pick) = &order.pick { remember(pick); }
                     let place = std::fs::read_to_string(t3_home().join("userdata/environment-id")).unwrap_or_default();
                     Ok(if place.trim().is_empty() { String::new() } else { format!("{}/{thread}", place.trim()) })
@@ -235,7 +255,7 @@ mod tests {
     fn the_owners_words_replace_the_usual_request() {
         let post = Post { handle: "a".into(), ..Post::default() };
         let usual = message(Source::X, &post, "x-1", "L", "  ", false);
-        assert!(usual.starts_with("Analyse it.") && usual.ends_with("finds/x-1, a post on X by @a\nL"));
+        assert!(usual.starts_with("Check this find") && usual.ends_with("finds/x-1, a post on X by @a\nL"));
         assert!(message(Source::X, &post, "x-1", "L", "Is it free?", false).starts_with("Is it free?\n\nThe find"));
         assert!(message(Source::Instagram, &post, "ig-1-c-2", "L", "", true).contains("Instagram reel comment"));
     }

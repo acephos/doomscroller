@@ -705,7 +705,10 @@ impl Doom {
                 } else if let Some(order) = other.strip_prefix("share ") && let Ok(order) = serde_json::from_str(order) {
                     self.share(order);
                 } else if let Some(order) = other.strip_prefix("draft ") {
-                    if let Ok(order) = serde_json::from_str::<ShareOrder>(order) && let Some(post) = self.find(&order.id) { self.desk.prepare(post.clone(), order.pick); }
+                    if let Ok(order) = serde_json::from_str::<ShareOrder>(order) && let Some(post) = self.find(&order.id).cloned() {
+                        self.fetch_above(&post);
+                        self.desk.prepare(post, order.pick);
+                    }
                 } else if other == "draft" {
                     self.desk.forget();
                 } else if let Some(id) = other.strip_prefix("view:") {
@@ -836,6 +839,13 @@ impl Doom {
         if self.clock < self.resting.1 { return tx.wake_at(self.resting.1); }
         self.prefetching.insert(key);
         if let Some(engine) = &self.engine { engine.send(ask); }
+    }
+
+    /// Loads what a reply answers while the owner still writes: the chat can't make sense of it alone.
+    fn fetch_above(&mut self, post: &Post) {
+        if self.set.source != Source::X || post.reply_to.is_none() || self.thread_cache.contains_key(&post.id) || self.top_thread().is_some_and(|t| t.at > 0 && t.posts[t.at].id == post.id) { return; }
+        let Some(engine) = &self.engine else { return };
+        if self.prefetching.insert(post.id.clone()) { engine.send(Cmd::Thread { handle: post.handle.clone(), id: post.id.clone(), prefetch: true }); }
     }
 
     /// Asks for the next comments before the last one is reached.
@@ -1007,9 +1017,20 @@ impl Doom {
         self.mark(source, Act::Share, &post.id, &post.handle, true);
         self.show_off(Act::Share);
         let reel_id = self.top_thread().and_then(|t| t.reel_id.clone());
-        let replies = self.top_thread().filter(|t| t.posts[t.at].id == post.id).map_or(Vec::new(), |t| t.posts[t.at + 1..].to_vec());
+        // Also from what was loaded ahead while the owner rested on the post.
+        let around = |posts: &[Post], at: usize| (posts[..at].to_vec(), posts[at + 1..].to_vec());
+        let (above, replies) = match self.top_thread().filter(|t| t.posts[t.at].id == post.id) {
+            Some(t) if !t.is_ig() => around(&t.posts, t.at),
+            Some(t) if self.threads.len() < 2 => (Vec::new(), t.posts[t.at + 1..].to_vec()),
+            // A comment under a reel means little without the reel.
+            Some(t) => (self.threads[0].posts[..1].to_vec(), t.posts[t.at + 1..].to_vec()),
+            None if reel_id.is_some() => (self.threads[0].posts[..1].to_vec(), Vec::new()),
+            None if source == Source::X => self.thread_cache.get(&post.id)
+                .and_then(|(posts, _)| Some(around(posts, posts.iter().position(|p| p.id == post.id)?))).unwrap_or_default(),
+            None => (Vec::new(), self.thread_cache.get(&engine::ig_key(&post.id, None)).map_or(Vec::new(), |(posts, _)| posts.clone())),
+        };
         let (waker, id) = (self.waker.clone(), post.id.clone());
-        self.desk.send(share::Order { source, post, replies, reel_id, prompt: order.prompt, pick: order.pick }, move |done| {
+        self.desk.send(share::Order { source, post, above, replies, reel_id, prompt: order.prompt, pick: order.pick }, move |done| {
             let _ = outbox.send(Msg::Shared(source, id, order.n, done));
             if let Some(w) = waker { w(); }
         });
