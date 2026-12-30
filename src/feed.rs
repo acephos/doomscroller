@@ -197,8 +197,15 @@ fn walk_x(v: &Value, out: &mut Vec<Post>) {
     }
 }
 
+/// A post's page: the posts it answers, itself and its replies, in order.
+/// X sends them as plain data in a script since 2026-12-30, and as JSON inside strings before that.
 pub fn thread(html: &str) -> Vec<Post> {
     let (mut posts, mut whole, mut rest) = (Vec::new(), Vec::<(String, Article)>::new(), html);
+    for (at, key) in html.match_indices("\"threaded_conversation").chain(html.match_indices("\"tweet_result_by_rest_id")) {
+        let Some((_, data)) = html[at + key.len()..].split_once("\":").filter(|(name, _)| name.len() < 40) else { continue };
+        let Some(Ok(json)) = serde_json::Deserializer::from_str(data).into_iter::<Value>().next() else { continue };
+        if key.starts_with("\"tw") { whole.extend(whole_article(&json)); } else { walk_x(&json, &mut posts); }
+    }
     while let Some(start) = rest.find("\"{\\\"") {
         let text = &rest[start..];
         let mut esc = false;
@@ -210,12 +217,7 @@ pub fn thread(html: &str) -> Vec<Post> {
             && let Ok(json) = serde_json::from_str::<Value>(&raw)
         {
             walk_x(&json, &mut posts);
-            if let Some(alone) = json.pointer("/data/tweet_result_by_rest_id")
-                && let Some(id) = alone["rest_id"].as_str().or_else(|| alone.pointer("/result/rest_id").and_then(Value::as_str))
-                && let Some(art) = alone.get("result").and_then(article)
-            {
-                whole.push((id.to_owned(), art));
-            }
+            whole.extend(json.pointer("/data/tweet_result_by_rest_id").and_then(whole_article));
         }
     }
     for post in &mut posts {
@@ -228,6 +230,11 @@ pub fn thread(html: &str) -> Vec<Post> {
     let mut seen = std::collections::HashSet::new();
     posts.retain(|p| seen.insert(p.id.clone()));
     posts
+}
+
+fn whole_article(alone: &Value) -> Option<(String, Article)> {
+    let id = alone["rest_id"].as_str().or_else(|| alone.pointer("/result/rest_id").and_then(Value::as_str))?;
+    Some((id.to_owned(), article(alone.get("result")?)?))
 }
 
 fn plain_escapes(lit: &str) -> String {
@@ -560,6 +567,8 @@ mod tests {
         let tp = thread(&html);
         assert_eq!((tp.len(), tp[0].text.as_str(), tp[0].context.as_deref(), tp[0].verified, tp[1].reply_to.as_deref()), (2, "a <b> \"c\"", Some("Not so."), true, Some("a")));
         assert_eq!(tp[0].article.as_ref().unwrap().text, "the whole long article body");
+        let plain = thread(&format!("<script>x.push([\"q:\\\"threaded_conversation\\\":\",{{\"kind\":0,\"value\":{conv}}},{{\"kind\":0,\"value\":{full}}}])</script>"));
+        assert_eq!(serde_json::to_value(&plain).unwrap(), serde_json::to_value(&tp).unwrap());
 
         let val = |k: &str, t: &str| json!({"key": k, "value": {"string_value": t}});
         let (_, poll) = card(&json!({"legacy":{"name":"poll2choice_text_only","binding_values":[val("choice1_label","Yes"),val("choice1_count","3"),val("choice2_label","No"),val("choice2_count","1"),val("end_datetime_utc","1970-01-02T00:00:01Z")]}}));

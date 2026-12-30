@@ -395,7 +395,7 @@ impl Handle {
             let got = ApiSession::load(Source::X, &dir)
                 .and_then(|s| http_get(Source::X, &url, &s))
                 .map(|html| feed::thread(&html))
-                .filter(|p| !p.is_empty());
+                .filter(|p| !p.is_empty() || { eprintln!("X's page for a post held no replies this can read"); false });
             match got {
                 Some(posts) if prefetch => (out)(Event::Prefetched(id, (posts, None))),
                 Some(posts) => (out)(Event::Thread(id, Ok((posts, None)))),

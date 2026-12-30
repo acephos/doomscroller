@@ -55,7 +55,7 @@ Non-obvious protocols, parser behaviour, and runtime contracts across the deskto
 
 - **X timelines:** Reads both migrated (`/details/full_text`, `/counts/*`, `/perspective/*`, `/core/user_results/*`, `media_entities2`, `note_tweet`) and `legacy` fields. Drops `promotedMetadata`, strips `@handle` reply prefixes via `display_text_range`, and expands `t.co` URLs into `links` and `preview.url`.
 - **X cards & notes:** `card()` parses `poll*` (2–4 choices + `end_datetime_utc`), `unified_card`, and classic link cards. `context` reads `/birdwatch_pivot/note/summary/text` minus bare `t.co` tokens.
-- **X threads (`thread()`):** Extracts JSON embedded in escaped JS strings (`threaded_conversation` and `tweet_result_by_rest_id`, decoding `\x3C`). Full X Article `plain_text` arrives in a separate `ArticleByTweetId` payload without `legacy`/`core`; `thread()` merges the longest article text by `rest_id` so opened threads show the entire article.
+- **X threads (`thread()`):** Reads `threaded_conversation*` and `tweet_result_by_rest_id` from the post's page: plain JSON in a script since 2026-12-30, JSON inside escaped JS strings (decoding `\x3C`) before; both are read. A page with neither says so in the journal. Full X Article `plain_text` arrives in a separate `ArticleByTweetId` payload without `legacy`/`core`; `thread()` merges the longest article text by `rest_id` so opened threads show the entire article.
 - **Instagram Reels:** Picks the sharpest H.264 MP4 fitting `1080` px width. *Interested* saves the reel; *Not interested* persists author hiding locally in `$DOOM_DATA/hidden.json` (Instagram web exposes no native *Not interested* endpoint).
 
 ## Rendering & Rune patch
